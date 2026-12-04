@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 from urllib.error import HTTPError
@@ -54,7 +55,7 @@ def main():
             exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
         unit(root)
         http(root)
-    print("PASS: RSS parsing, keyword and author matching, ranking tiers, states, AI settings guard, CLI run, cancel")
+    print("PASS: RSS, keyword/author matching, daily citation top 20, cached ranking migration, states, AI guard/run/cancel")
 
 
 def unit(root):
@@ -88,8 +89,65 @@ def unit(root):
     assert rows["2612.90002"]["tier"] == "rest"
     F.set_state("2612.90002", "dismissed")
     assert F.listing(state="dismissed")["items"][0]["id"] == "2612.90002"
+    citation_recommendations(S, F)
     S.Handler.store.close()
     model_redirect(A)
+
+
+def citation_recommendations(server, feed):
+    """Rank daily citation matches without promoting all matches to 'must'."""
+    day = date.today().isoformat()
+    other_day = (date.today() + timedelta(days=1)).isoformat()
+    classic, niche, alias = "Classic:2026aa", "Niche:2026aa", "Alias:2026aa"
+    for key, record, count in ((classic, "1", 9000), (niche, "2", 1), (alias, "1", 9000)):
+        server.Handler.store.put("papers", key, {"key": key, "title": "Schrödinger quantum oscillator"})
+        feed.db(lambda c: c.execute("INSERT INTO libx VALUES (?, ?, ?, '', '', 0, ?)",
+                                    (key, key, record, count)), write=True)
+
+    def aid(n):
+        return "2612.%05d" % (80000 + n)
+
+    daily = [{"id": aid(i), "ver": 1, "kind": "new", "cats": ["gr-qc"],
+              "title": "Volcanic sediments", "authors": "R. Wald" if i == 26 else "J. Example",
+              "abstract": "Alluvial sediments"} for i in range(28)]
+    daily_ids = {p["id"] for p in daily}
+    feed.store_items(daily[:-1], day, set(), feed.settings())
+    feed.store_items(daily[-1:], other_day, set(), feed.settings())
+    # 25 candidates for 20 spots, one non-match, and a watched author.
+    citations = {aid(i): [niche] for i in range(1, 25)}
+    citations.update({aid(24): [classic, alias, classic, "removed-key"],
+                      aid(25): [classic, niche], aid(27): [niche]})
+    feed.kv_set("feed.cites", citations)
+    feed.rescore([day, other_day])
+
+    def today():
+        items = [r for r in feed.listing(day)["items"] if r["id"] in daily_ids]
+        return [r for r in items if r["tier"] == "cite"], {r["id"]: r for r in items}
+
+    ranked, rows = today()
+    assert [row["id"] for row in ranked] == [aid(25)] + [aid(i) for i in range(1, 20)], ranked
+    assert len(rows[aid(24)]["cites"]) == 1, rows[aid(24)]  # duplicate, alias and removed key
+    assert rows[aid(24)]["tier"] == "rest" and rows[aid(0)]["tier"] == "rest"
+    assert rows[aid(26)]["tier"] == "must"
+    tomorrow = feed.listing(other_day)
+    assert [r["id"] for r in tomorrow["items"] if r["tier"] == "cite"] == [aid(27)]
+    assert feed.citation_unseen(day)[day] == 20
+    assert feed.citation_unseen(day)[other_day] == 1
+
+    # Simulate a saved citation-only 'must' row from before this ranking rule.
+    feed.db(lambda c: c.execute("UPDATE feed SET tier = 'must', score = 24 WHERE id = ?", (aid(24),)), write=True)
+    feed.upgrade_citation_ranking()
+    _, rows = today()
+    assert rows[aid(24)]["tier"] == "rest" and rows[aid(24)]["score"] == 0
+
+    feed.set_state(aid(1), "later")
+    ranked, _ = today()
+    assert [r["id"] for r in ranked] == [aid(25)] + [aid(i) for i in range(2, 21)]
+    assert any(r["id"] == aid(1) for r in feed.listing(state="later")["items"])
+    assert feed.citation_unseen(day)[day] == 20
+
+    server.Handler.store.put("meta", "feed", dict(feed.settings(), citations=False))
+    assert not today()[0] and not feed.citation_unseen(day)
 
 
 def model_redirect(ai):

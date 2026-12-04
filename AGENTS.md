@@ -49,7 +49,7 @@ curl -fsS --max-time 35 "$BASE/api/feed/accept" -H 'Content-Type: application/js
 curl -fsS "$BASE/api/feed/state" -H 'Content-Type: application/json' -H 'X-Litlib: 1' --data '{"id":"2612.04478","state":"later"}'
 ```
 
-- `GET /api/feed` 返回 `days`（每天的篇数）、`items` 和 `status`。每条有 `tier`（`lib` 库内论文更新、`must` 必看、`rel` 相关、`rest` 其余）、`reasons`（推荐理由，如引用了库里哪篇、命中哪个关键词）、`extra.tags` / `extra.projects`（本机建议的标签和项目）以及可选的 `ai`（模型评分和理由）。
+- `GET /api/feed` 返回 `days`（每天的篇数）、`items` 和 `status`。每条有 `tier`（`lib` 库内论文更新、`must` 关注作者、`cite` 库内引用推荐、`rel` 相关、`rest` 其余）、`reasons`（推荐理由）、`extra.tags` / `extra.projects`（本机建议）以及可选的 `ai`。待处理列表每天最多 20 条 `cite`，按 `cites`（已识别的不同库内被引论文标识）的长度降序，同数按相关度分数排序。
 - `state` 只能是 `later`、`dismissed` 或空字符串（移回待处理）。“不相关”会让以后相似的论文排得靠后。
 - `accept` 先查 INSPIRE；INSPIRE 还没收录时用 arXiv 信息建临时条目（`status: provisional`），之后自动补全。不会下载 PDF。
 - 不要替用户修改订阅设置（`/api/feed/settings`）。`/api/ai/*` 只供应用自己的页面使用（需要应用启动时注入的口令，或 `LITLIB_TOKEN`）；不要读取或设置模型、key 和调用记录。

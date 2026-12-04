@@ -27,6 +27,7 @@ CAT_RE = re.compile(r"^[a-z][a-z-]*(\.[A-Za-z-]+)?$")
 AX_RE = re.compile(r"^(\d{4}\.\d{4,5}|[a-z][a-z.-]*(?:\.[A-Z]{2})?/\d{7})$")
 FETCH_EVERY = 3 * 3600
 CITE_EVERY = 12 * 3600
+DAILY_CITATION_LIMIT = 20
 STATUS = {"running": False, "stage": "", "error": "", "started": 0}
 _run_lock = threading.Lock()
 _api_last = [0.0]
@@ -111,8 +112,9 @@ def badge():
     """Unseen, unhandled papers worth a look from the last week."""
     since = (datetime.date.today() - datetime.timedelta(days=7)).isoformat()
     try:
-        return db(lambda c: c.execute("SELECT COUNT(*) FROM feed WHERE seen = 0 AND state = '' AND tier IN ('lib','must','rel') AND day >= ?",
+        base = db(lambda c: c.execute("SELECT COUNT(*) FROM feed WHERE seen = 0 AND state = '' AND tier IN ('lib','must','rel') AND day >= ?",
                                       (since,)).fetchone()[0])
+        return base + sum(citation_unseen(since).values())
     except Exception:
         return 0
 
@@ -372,6 +374,7 @@ def refresh_async(force=False):
 
 
 def scheduler():
+    _safe(upgrade_citation_ranking)
     time.sleep(20)
     while True:
         try:
@@ -622,12 +625,22 @@ def kw_groups(lines):
     return out
 
 
+def upgrade_citation_ranking():
+    """Rebuild saved citation-weighted scores once, locally, without fetching new data."""
+    if S is None or S.Handler.store.readonly or kv_get("feed.citationRankVersion", 0) >= 1:
+        return
+    days = db(lambda c: c.execute("SELECT DISTINCT day FROM feed WHERE cites NOT IN ('', '[]') ORDER BY day DESC").fetchall())
+    for (day,) in days:
+        rescore([day])
+    kv_set("feed.citationRankVersion", 1)
+
+
 def rescore(days=None):
+    assert S is not None
     st = settings()
     docs, _ = S.Handler.store.all()
     papers = docs["papers"]
-    libx = {r[0]: r for r in db(lambda c: c.execute("SELECT did, key, recid, eprint, abstract, cc FROM libx").fetchall())}
-    cc_by_key = {r[1]: (r[5] or 0) for r in libx.values()}
+    libx = {r[0]: r for r in db(lambda c: c.execute("SELECT did, key, recid, eprint, abstract FROM libx").fetchall())}
     if days is None:  # recent days only: older listings keep their last ranking
         since = (datetime.date.today() - datetime.timedelta(days=10)).isoformat()
         days = [r[0] for r in db(lambda c: c.execute("SELECT DISTINCT day FROM feed WHERE day >= ?", (since,)).fetchall())]
@@ -637,7 +650,15 @@ def rescore(days=None):
     rows = db(lambda c: c.execute(q + (" WHERE day IN (%s)" % ",".join("?" * len(days)) if days else ""), tuple(days or ())).fetchall())
     if not rows:
         return 0
-    cites = kv_get("feed.cites", {}) or {}
+    cites = (kv_get("feed.cites", {}) or {}) if st["citations"] else {}
+    lib_keys = {}
+    for did, paper in papers.items():
+        key = paper.get("key")
+        meta = libx.get(did)
+        if key:
+            recid = meta[2] if meta and meta[1] == key else ""
+            ep = S.norm_eprint(paper.get("eprint"))
+            lib_keys[key] = ("recid", recid) if recid else (("arxiv", ep) if ep else ("key", key))
     lib_by_ep = {S.norm_eprint(p.get("eprint")): did for did, p in papers.items() if p.get("eprint")}
 
     lib_toks = {did: tokens((p.get("title") or "") + " " + (p.get("title") or "") + " " + (libx.get(did, [""] * 5)[4] or "")) for did, p in papers.items()}
@@ -684,14 +705,14 @@ def rescore(days=None):
             else:
                 reasons.append({"t": "inlib", "text": "已在文献库", "did": in_lib})
         # citations of library papers
-        ck = cites.get(aid) or []
-        cw = 0.0
+        unique = {}
+        for key in sorted(set(cites.get(aid) or [])):
+            if key in lib_keys:
+                unique.setdefault(lib_keys[key], key)
+        ck = list(unique.values())
         if ck:
-            # citing a niche library paper says more than citing a classic everybody cites
-            ck = sorted(ck, key=lambda k: cc_by_key.get(k, 0))
-            cw = sum(6 if cc_by_key.get(k, 0) < 300 else 4 if cc_by_key.get(k, 0) < 1500 else 2 for k in ck)
-            reasons.append({"t": "cite", "text": "引用 " + "、".join(ck[:3]) + (" 等 %d 篇" % len(ck) if len(ck) > 3 else ""), "keys": ck})
-            score += 2 * min(cw, 12)
+            label = "引用库内 %d 篇：%s%s" % (len(ck), "、".join(ck[:3]), "…" if len(ck) > 3 else "")
+            reasons.append({"t": "cite", "text": label, "keys": ck})
         # followed authors
         hits = []
         for nm in split_authors(authors):
@@ -743,11 +764,11 @@ def rescore(days=None):
             if ai.get("why"):
                 reasons.append({"t": "ai", "text": ai["why"], "by": ai.get("by", "")})
         if tier != "lib":
-            if cw >= 6 or hits:
+            if hits:
                 tier = "must"
             elif kwh or (top and top[0][0] >= 0.22) or (pscores and pscores[0][0] >= 0.22) or score >= 8 or ai.get("score", 0) >= 7:
                 tier = "rel"
-            if ai.get("score") is not None and ai["score"] <= 2 and not (cw >= 6 or hits):
+            if ai.get("score") is not None and ai["score"] <= 2 and not hits:
                 tier = "rest"
         extra.update({"tags": sug_tags, "projects": [p for s, p, n in pscores[:3]]})
         out.append((round(score, 3), tier, json.dumps(reasons, ensure_ascii=False), json.dumps(extra, ensure_ascii=False), json.dumps(ck), aid))
@@ -784,9 +805,30 @@ def row_dict(r):
     return d
 
 
+def citation_top(rows):
+    return sorted(rows, key=lambda r: (-r[1], -r[2], r[0]))[:DAILY_CITATION_LIMIT]
+
+
+def citation_unseen(since):
+    if not settings()["citations"]:
+        return {}
+    rows = db(lambda c: c.execute("SELECT day, id, cites, score, tier, seen, state FROM feed WHERE day >= ?"
+                                  " AND state IN ('', 'seen') AND tier != 'lib' AND cites NOT IN ('', '[]')", (since,)).fetchall())
+    by_day = {}
+    for day, aid, cites, score, tier, seen, state in rows:
+        n = len(json.loads(cites))
+        if n:
+            by_day.setdefault(day, []).append((aid, n, score, tier == 'rest' and not seen and not state))
+    return {day: sum(r[3] for r in citation_top(v)) for day, v in by_day.items()}
+
+
 def listing(day=None, state="open"):
     days = [{"day": d, "n": n, "unseen": u} for d, n, u in db(lambda c: c.execute(
         "SELECT day, COUNT(*), SUM(CASE WHEN seen = 0 AND state = '' AND tier IN ('lib','must','rel') THEN 1 ELSE 0 END) FROM feed GROUP BY day ORDER BY day DESC LIMIT 90").fetchall())]
+    if days:
+        unseen = citation_unseen(days[-1]["day"])
+        for d in days:
+            d["unseen"] += unseen.get(d["day"], 0)
     counts = dict(db(lambda c: c.execute("SELECT state, COUNT(*) FROM feed GROUP BY state").fetchall()))
     sel = "SELECT %s FROM feed" % ", ".join(COLS)
     if state in ("later", "accepted", "dismissed"):
@@ -795,8 +837,15 @@ def listing(day=None, state="open"):
     else:
         if not day or day == "latest":
             day = days[0]["day"] if days else ""
-        rows = db(lambda c: c.execute(sel + " WHERE day = ? AND state IN ('', 'seen') ORDER BY score DESC", (day,)).fetchall())
-    return {"days": days, "day": day, "state": state, "items": [row_dict(r) for r in rows],
+        rows = db(lambda c: c.execute(sel + " WHERE day = ? AND state IN ('', 'seen') ORDER BY score DESC, id", (day,)).fetchall())
+    items = [row_dict(r) for r in rows]
+    if state not in ("later", "accepted", "dismissed") and settings()["citations"]:
+        top = citation_top((r["id"], len(r["cites"]), r["score"], r) for r in items if r["cites"] and r["tier"] != "lib")
+        selected = {r[0]: i for i, r in enumerate(top)}
+        for _, _, _, item in top:
+            item["tier"] = "cite"
+        items.sort(key=lambda r: selected.get(r["id"], DAILY_CITATION_LIMIT))
+    return {"days": days, "day": day, "state": state, "items": items,
             "counts": {"later": counts.get("later", 0), "accepted": counts.get("accepted", 0), "dismissed": counts.get("dismissed", 0)},
             "status": status()}
 

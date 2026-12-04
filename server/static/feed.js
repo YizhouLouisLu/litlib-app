@@ -5,7 +5,8 @@
   const L = () => window.LitLib;
   const esc = s => L().esc(s);
   const ic = (n, c) => L().ic(n, c);
-  const TIERS = [['lib', '库内论文更新', '你文献库里的论文出了新版本'], ['must', '必看', '引用了你库里的论文，或作者在关注名单里'],
+  const TIERS = [['lib', '库内论文更新', '你文献库里的论文出了新版本'], ['must', '必看', '作者在你的关注名单里'],
+    ['cite', '引用库内论文', '按引用库内论文的篇数从多到少，最多 20 篇'],
     ['rel', '相关', '关键词、相似度、项目或模型判断命中'], ['rest', '其余', '']];
   const KIND = { new: '新投稿', cross: '跨列', replace: '新版本', 'replace-cross': '新版本', cite: '引用你的库' };
   const STATES = [['open', '待处理'], ['later', '稍后读'], ['accepted', '已收入'], ['dismissed', '不相关']];
@@ -114,7 +115,8 @@ ${briefP ? `<button class="ghost${bb ? ' busy' : ''}" data-fa="brief">${ic('ai',
   function intro() {
     return `<div class="wrap fd-intro"><h1 class="mh-title">今日 arXiv</h1>
 <p class="sub">每天从 arXiv 取你关注分类的新论文，按和你文献库、项目的关系排序。每篇都写明推荐理由，一键收进文献库。</p>
-<ul><li><b>必看</b>：引用了你库里的论文（查 INSPIRE），或作者在你的关注名单里。</li>
+<ul><li><b>必看</b>：作者在你的关注名单里。</li>
+<li><b>引用库内论文</b>：根据 INSPIRE 已识别的引用，按引用了库内多少篇论文从多到少列出，最多 20 篇。</li>
 <li><b>相关</b>：命中关键词、和库里论文相似，或可能和某个项目有关。全部在本机计算。</li>
 <li><b>库内论文更新</b>：你库里的论文在 arXiv 上出了新版本。</li>
 <li>可选：接上本机的 Codex、Gemini、Antigravity CLI 或其他模型 API，做精排和单篇速读。默认关闭，在“AI 模型”里打开。</li></ul>
@@ -248,7 +250,7 @@ ${briefP ? `<button class="ghost${bb ? ' busy' : ''}" data-fa="brief">${ic('ai',
 <div class="fd-f"><label for="fsInt">研究兴趣</label><textarea id="fsInt" placeholder="例如：标量诱导引力波的规范问题；渐近对称性与协变相空间；拟局域荷。">${esc(s.interests)}</textarea><small>一两句话。只在你打开 AI 精排或速读时发给所选模型；本机排序不用它。</small></div>
 <div class="fd-f"><label for="fsKw">关键词</label><textarea id="fsKw" placeholder="每行一个。用 | 写同义词，末尾加 * 匹配词头&#10;SIGW | scalar-induced gravitational wave&#10;covariant phase space&#10;quasilocal | quasi-local&#10;holograph*">${esc(s.keywords.join('\n'))}</textarea><small>大小写、单复数、连字符不影响匹配。</small></div>
 <div class="fd-f"><label for="fsAu">关注作者</label><textarea id="fsAu" placeholder="每行一位，例如 R. M. Wald 或 Wald, Robert">${esc(s.authors.join('\n'))}</textarea><div class="fd-chips" id="fsSug"><small>正在找你库里常见的作者…</small></div></div>
-<label class="fd-ck"><input type="checkbox" id="fsCite"${s.citations ? ' checked' : ''}> 查 INSPIRE：新论文是否引用了你库里的论文（每天两次，把命中的放进“必看”）</label>
+<label class="fd-ck"><input type="checkbox" id="fsCite"${s.citations ? ' checked' : ''}> 查 INSPIRE：按引用库内论文的篇数推荐，每天最多 20 篇</label>
 <div class="fd-f" style="max-width:260px"><label for="fsKeep">保留天数</label><input id="fsKeep" type="number" min="7" max="365" value="${s.keepDays}"><small>“稍后读”和“已收入”另外保留。</small></div>
 </div><div class="row end"><button class="btn" data-x="close">取消</button><button class="pill-dark" id="fsSave">保存</button></div></div>`);
     api('/api/feed/authors').then(r => {
