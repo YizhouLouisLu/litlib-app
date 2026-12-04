@@ -16,7 +16,7 @@ MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' app/Info.pli
 
 echo "编译…"
 xcrun swiftc -target "$(uname -m)-apple-macosx${MIN_OS}" -O -parse-as-library \
-  -o "$APP/Contents/MacOS/LitLib" app/LitLib.swift -framework Cocoa -framework WebKit
+  -o "$APP/Contents/MacOS/LitLib" app/LitLib.swift app/GitHubUpdateChecker.swift -framework Cocoa -framework WebKit
 
 cp app/Info.plist "$APP/Contents/Info.plist"
 cp AGENTS.md "$APP/Contents/Resources/AGENTS.md"

@@ -244,8 +244,8 @@
   .nav-anim .kn,.nav-anim .wk-n,.nav-anim .mh-title{animation:m-rise .45s var(--ease-out) both}
 }
 
-/* floating horizontal slider */
-#hbar{position:fixed;z-index:45;height:34px;display:flex;align-items:center;gap:4px;padding:0 5px;border-radius:999px;background:rgba(23,24,27,.9);box-shadow:0 10px 30px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.08);opacity:.72;transition:opacity .2s}
+/* horizontal slider dock */
+#hbar{flex:none;align-self:flex-start;height:calc(var(--hbar-space) - 18px);margin:8px 0 10px;display:flex;align-items:center;gap:4px;padding:0 5px;border-radius:999px;background:rgba(23,24,27,.9);box-shadow:0 0 0 1px rgba(255,255,255,.08);opacity:.72;transition:opacity .2s}
 #hbar[hidden]{display:none}
 #hbar:hover,#hbar.drag{opacity:1}
 .hb-btn{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;color:#fff;background:none;border:0;cursor:pointer;flex:none}
@@ -533,7 +533,7 @@ a { color: inherit; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink3); flex: none; }
 .dot.ok { background: var(--t-green-s); } .dot.warn { background: var(--t-yellow-s); } .dot.err { background: var(--t-red-s); }
 
-#app { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#app { --hbar-space: 52px; flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .topbar { height: 45px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 12px; font-size: 14px; }
 .crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; color: var(--ink2); }
 .crumbs a { text-decoration: none; padding: 2px 6px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
@@ -544,7 +544,7 @@ a { color: inherit; }
 .ib:hover { background: var(--hover); }
 .ib.sm { width: 22px; height: 22px; }
 .mob { display: none; }
-#scroller { flex: 1; overflow-y: auto; overflow-x: hidden; }
+#scroller { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 
 /* page */
 .page { max-width: 900px; margin: 0 auto; padding: 0 96px 160px; }
@@ -1585,25 +1585,39 @@ document.addEventListener('click', e => {
 })();
 
 window.__railHideToast = t => toast(t);
-/* floating horizontal slider for wide areas (boards, week strip, wide tables) that overflow the window */
+/* Dock the horizontal slider below the scrollable content, never on top of it. */
 (function () {
   const SEL = '.board,.kb,.wk,.tblwrap,.tscroll,.tbox,.scroll,.pv-cols,.dayv';
+  const app = document.getElementById('app'), scroller = document.getElementById('scroller');
   const bar = document.createElement('div');
   bar.id = 'hbar'; bar.hidden = true; bar.setAttribute('role', 'scrollbar'); bar.setAttribute('aria-orientation', 'horizontal'); bar.setAttribute('aria-label', '左右滑动');
   bar.innerHTML = '<button class="hb-btn" data-d="-1" aria-label="向左" title="向左（也可按住 Shift 滚动鼠标滚轮）"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><div class="hb-track"><div class="hb-thumb"></div></div><button class="hb-btn" data-d="1" aria-label="向右" title="向右"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>';
-  document.body.append(bar);
+  app.append(bar);
   const track = bar.querySelector('.hb-track'), thumb = bar.querySelector('.hb-thumb');
   let tgt = null, drag = null, queued = false;
   const root = () => document.getElementById('main') || document.body;
+  function viewport() {
+    const pane = scroller.getBoundingClientRect(), panel = app.getBoundingClientRect();
+    const reserved = parseFloat(getComputedStyle(app).getPropertyValue('--hbar-space'));
+    // Use the same content bounds before and after showing the dock so a
+    // partly visible target cannot make the dock toggle as the pane resizes.
+    return { left: Math.max(pane.left, 0), right: Math.min(pane.left + scroller.clientWidth, innerWidth),
+      top: Math.max(pane.top, 0), bottom: Math.min(panel.bottom - reserved, innerHeight), origin: panel.left };
+  }
+  function visibleArea(el, vp) {
+    const r = el.getBoundingClientRect();
+    const left = Math.max(r.left, vp.left) + 16, right = Math.min(r.right, vp.right) - 16;
+    const height = Math.min(r.bottom, vp.bottom) - Math.max(r.top, vp.top);
+    return { left, width: right - left, height };
+  }
   function pick() {
-    let best = null, bestA = 0; const vw = innerWidth, vh = innerHeight;
+    let best = null, bestA = 0; const vp = viewport();
     root().querySelectorAll(SEL).forEach(el => {
       if (el.scrollWidth - el.clientWidth < 6) return;
       const ox = getComputedStyle(el).overflowX; if (ox !== 'auto' && ox !== 'scroll') return;
-      const r = el.getBoundingClientRect();
-      const w = Math.min(r.right, vw) - Math.max(r.left, 0), h = Math.min(r.bottom, vh) - Math.max(r.top, 0);
-      if (w <= 0 || h <= 0) return;
-      if (w * h > bestA) { bestA = w * h; best = el; }
+      const { width, height } = visibleArea(el, vp);
+      if (width < 160 || height < 90) return;
+      if (width * height > bestA) { bestA = width * height; best = el; }
     });
     return best;
   }
@@ -1614,14 +1628,11 @@ window.__railHideToast = t => toast(t);
     place();
   }
   function place() {
-    if (!tgt || !tgt.isConnected || document.querySelector('#ov:not([hidden]),#modal:not([hidden]),#cmdk:not([hidden]),#impov:not([hidden]),#peek:not([hidden])')) { bar.hidden = true; return; }
-    const r = tgt.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
-    const top = Math.max(r.top, 0), bottom = Math.min(r.bottom, vh);
-    if (bottom - top < 90) { bar.hidden = true; return; }
-    const left = Math.max(r.left, 8) + 16, right = Math.min(r.right, vw - 8) - 16;
+    if (innerWidth <= 760 || !tgt || !tgt.isConnected || document.querySelector('#ov:not([hidden]),#modal:not([hidden]),#cmdk:not([hidden]),#impov:not([hidden]),#peek:not([hidden])')) { bar.hidden = true; return; }
+    const vp = viewport(), { left, width, height } = visibleArea(tgt, vp);
+    if (width < 160 || height < 90) { bar.hidden = true; return; }
+    bar.style.marginLeft = (left - vp.origin) + 'px'; bar.style.width = width + 'px';
     bar.hidden = false;
-    bar.style.left = left + 'px'; bar.style.width = Math.max(160, right - left) + 'px';
-    bar.style.top = (bottom - 46) + 'px';
     const tw = track.clientWidth, sw = tgt.scrollWidth, cw = tgt.clientWidth, max = sw - cw;
     const thw = Math.max(36, tw * cw / sw);
     thumb.style.width = thw + 'px';

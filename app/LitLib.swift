@@ -15,6 +15,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var stopping = false
     var extraWindows: [NSWindow] = []
     let fm = FileManager.default
+    private let updateChecker = GitHubUpdateChecker()
+    private let autoUpdateKey = "automaticallyCheckForUpdates"
+    private let lastUpdateCheckKey = "lastUpdateCheckAttempt"
+    private let lastUpdateNoticeKey = "lastUpdateNoticeTag"
+    private var updateTimer: Timer?
+    private var checkingForUpdates = false
+    private var reportUpdateResult = false
+    private var pendingUpdate: GitHubUpdateChecker.Release?
+    private var automaticUpdateMenuItem: NSMenuItem?
 
     var supportDir: URL {
         let u = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("litlib", isDirectory: true)
@@ -50,11 +59,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         showStatus("正在启动文献库…", retry: false)
         NSApp.activate(ignoringOtherApps: true)
         startServerIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.checkAutomatically() }
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.checkAutomatically() }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    func applicationWillTerminate(_ notification: Notification) { stopServer() }
+    func applicationDidBecomeActive(_ notification: Notification) { showPendingUpdate() }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        updateTimer?.invalidate()
+        stopServer()
+    }
 
     func windowWillClose(_ notification: Notification) {
         guard let w = notification.object as? NSWindow else { return }
@@ -164,6 +182,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         web.loadHTMLString(html, baseURL: nil)
     }
 
+    // MARK: update checks (no downloads or installs)
+
+    private var automaticUpdates: Bool {
+        UserDefaults.standard.object(forKey: autoUpdateKey) as? Bool ?? true
+    }
+
+    @objc private func toggleAutomaticUpdates() {
+        let enabled = !automaticUpdates
+        UserDefaults.standard.set(enabled, forKey: autoUpdateKey)
+        automaticUpdateMenuItem?.state = enabled ? .on : .off
+        if enabled { checkAutomatically() } else { pendingUpdate = nil }
+    }
+
+    private func checkAutomatically() {
+        guard automaticUpdates else { return }
+        showPendingUpdate()
+        let last = UserDefaults.standard.object(forKey: lastUpdateCheckKey) as? Date
+        guard GitHubUpdateChecker.isDue(lastAttempt: last) else { return }
+        checkForUpdates(interactive: false)
+    }
+
+    @objc private func checkForUpdatesNow() { checkForUpdates(interactive: true) }
+
+    private func checkForUpdates(interactive: Bool) {
+        // A manual click during a background request asks to show its result.
+        reportUpdateResult = reportUpdateResult || interactive
+        guard !checkingForUpdates, let installed = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
+        checkingForUpdates = true
+        UserDefaults.standard.set(Date(), forKey: lastUpdateCheckKey)
+        Task { [weak self] in
+            guard let self else { return }
+            let result = try? await self.updateChecker.check(installedVersion: installed)
+            let interactive = self.reportUpdateResult
+            self.reportUpdateResult = false
+            self.checkingForUpdates = false
+            switch result {
+            case .available(let release):
+                if interactive {
+                    self.presentUpdate(release)
+                } else if self.automaticUpdates && UserDefaults.standard.string(forKey: self.lastUpdateNoticeKey) != release.tag {
+                    self.pendingUpdate = release
+                    self.showPendingUpdate()
+                }
+            case .upToDate:
+                if interactive { self.showUpdateMessage("已是最新版", "没有比当前版本 \(installed) 更新的正式版。") }
+            case .noStableRelease:
+                if interactive { self.showUpdateMessage("没有可用的正式版", "当前未找到可用的 GitHub 正式发布。") }
+            case nil:
+                if interactive { self.showUpdateMessage("无法检查更新", "未能从 GitHub 确认最新版本。请检查网络后重试。") }
+            }
+        }
+    }
+
+    private func showPendingUpdate() {
+        guard let release = pendingUpdate, let window, NSApp.isActive, window.isVisible,
+              !window.isMiniaturized, window.attachedSheet == nil else { return }
+        presentUpdate(release)
+    }
+
+    private func presentUpdate(_ release: GitHubUpdateChecker.Release) {
+        guard let window else { return }
+        pendingUpdate = nil
+        UserDefaults.standard.set(release.tag, forKey: lastUpdateNoticeKey)
+        let alert = NSAlert()
+        alert.messageText = "文献库有新版本 \(release.tag)"
+        alert.informativeText = "可打开 GitHub Release 查看更新说明并手动下载安装。文献库不会自动下载或替换应用。"
+        alert.addButton(withTitle: "打开发布页")
+        alert.addButton(withTitle: "稍后")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { NSWorkspace.shared.open(release.page) }
+        }
+    }
+
+    private func showUpdateMessage(_ title: String, _ message: String) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "好")
+        alert.beginSheetModal(for: window)
+    }
+
     // MARK: menu
 
     func buildMenu() {
@@ -172,6 +272,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let appItem = NSMenuItem()
         let app = NSMenu()
         app.addItem(withTitle: "关于文献库", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let check = app.addItem(withTitle: "检查更新…", action: #selector(checkForUpdatesNow), keyEquivalent: "")
+        check.target = self
+        let automatic = app.addItem(withTitle: "自动检查更新", action: #selector(toggleAutomaticUpdates), keyEquivalent: "")
+        automatic.target = self
+        automatic.state = automaticUpdates ? .on : .off
+        automaticUpdateMenuItem = automatic
         app.addItem(.separator())
         app.addItem(withTitle: "设置 PDF 文件夹…", action: #selector(choosePdfDir), keyEquivalent: ",")
         app.addItem(withTitle: "在 Finder 中显示 PDF 文件夹", action: #selector(showPdfDir), keyEquivalent: "")

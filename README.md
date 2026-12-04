@@ -4,7 +4,7 @@
 
 ## 安装与启动
 
-**从 Release 下载（Apple Silicon）**：在 [v1.1.1 Release](../../releases/tag/v1.1.1) 下载 `litlib-1.1.1-macos-arm64.zip`，解压后将「文献库.app」移入 `~/Applications`，然后打开。发布包使用 ad-hoc 签名，未经过 Apple 公证；如果 macOS 阻止打开，建议在本机从源码构建。应用运行需要 `/usr/bin/python3`（Python 3.8 或以上）；可通过 Xcode 命令行工具安装。
+**从 Release 下载（Apple Silicon）**：在 [最新 Release](../../releases/latest) 下载名称以 `-macos-arm64.zip` 结尾的安装包，解压后将「文献库.app」移入 `~/Applications`，然后打开。发布包使用 ad-hoc 签名，未经过 Apple 公证；如果 macOS 阻止打开，建议在本机从源码构建。应用运行需要 `/usr/bin/python3`（Python 3.8 或以上）；可通过 Xcode 命令行工具安装。
 
 **从源码构建**：如尚未安装命令行工具，先运行 `xcode-select --install`。然后执行：
 
@@ -31,6 +31,12 @@ open build
 
 默认数据目录为 `~/Library/Application Support/litlib/`，日志为 `~/Library/Logs/litlib.log`。初始库不附带个人资料、PDF 或稿件方程数据。应用默认只监听 `127.0.0.1:8787`；若端口已有另一个文献库服务，应用可能接入该服务。写入前先确认目标是你预期的库。
 
+## 检查更新
+
+从 **1.2.0** 起，文献库在启动后后台检查 GitHub 正式发布，开启期间最多每 24 小时自动检查一次。发现新版时会提示并提供发布页链接，**不会自动下载或安装**。更新检查只查询本仓库的公开版本，不发送文献、PDF 或本地路径。
+
+在菜单「文献库 → 检查更新…」可立即检查；取消勾选「自动检查更新」可关闭后台检查。旧版本需要先手动下载安装一次才能获得此功能。替换应用前请退出旧版；不要移动或删除独立的数据目录。
+
 ## 让 AI 调用
 
 打开应用后，**有本机终端权限的 AI 或自动化脚本**可以调用同一个本地服务，不需要直接操作 SQLite。下面的例子会往当前库添加一篇公开论文（已存在时更新元数据）：
@@ -52,4 +58,13 @@ curl -fsS --max-time 35 http://127.0.0.1:8787/api/add \
 
 测试使用隔离的临时库与随机回环端口，不访问 INSPIRE/arXiv，也不接触已有文献库。内置 MathJax 的许可证见 [server/static/mathjax/LICENSE](server/static/mathjax/LICENSE)。
 
-在 macOS 上可运行 `LITLIB_TEST_WEBKIT=1 /usr/bin/python3 tests/smoke.py`，额外用 WebKit 检查空库启动时不弹出导入对话框，以及手动导入入口仍能打开。
+在 macOS 上可运行 `LITLIB_TEST_WEBKIT=1 /usr/bin/python3 tests/smoke.py`，额外用 WebKit 检查启动和手动导入，以及不同窗口宽度下项目卡片与横向滚动条的布局。
+
+如需单独测试更新检查，可执行：
+
+```sh
+mkdir -p build
+xcrun swiftc -parse-as-library app/GitHubUpdateChecker.swift tests/update_check.swift -o build/update-check
+build/update-check           # 离线测试
+build/update-check --live    # 同时检查 GitHub 的实际发布
+```

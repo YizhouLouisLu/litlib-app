@@ -12,6 +12,8 @@ from urllib.request import Request, build_opener, ProxyHandler
 
 
 def test(script):
+    test_webkit = os.environ.get("LITLIB_TEST_WEBKIT") == "1"
+    check = Path(__file__).with_name("startup.swift")
     with tempfile.TemporaryDirectory(prefix="litlib-smoke-") as tmp:
         root = Path(tmp)
         data = root / "data"
@@ -50,8 +52,7 @@ def test(script):
                 assert json.loads(request("/static/data/equations.json")) == []
                 assert len(request("/static/mathjax/tex-svg-full.js")) > 100_000
                 assert json.loads(request("/api/info"))["counts"] == {}
-                if os.environ.get("LITLIB_TEST_WEBKIT") == "1":
-                    check = Path(__file__).with_name("startup.swift")
+                if test_webkit:
                     subprocess.run(["xcrun", "swift", str(check), base], check=True, timeout=45)
                 assert (data / "litlib.sqlite").is_file()
                 item = {"title": "Synthetic smoke-test paper"}
@@ -60,6 +61,15 @@ def test(script):
                 assert json.loads(request("/api/export"))["papers"]["smoke"] == item
                 request(path, "DELETE")
                 assert json.loads(request("/api/all"))["papers"] == {}
+                if test_webkit:
+                    for i in range(6):
+                        request(f"/api/doc/projects/layout-{i}", "PUT", {
+                            "name": f"Layout fixture {i}", "stage": "derive", "order": i,
+                            "next": [{"t": f"Synthetic task {j}: a long line of card text for the layout test", "done": False}
+                                     for j in range(12)],
+                        })
+                    for args in ([], ["narrow"]):
+                        subprocess.run(["xcrun", "swift", str(check), base, "scrollbar", *args], check=True, timeout=45)
                 print("PASS: board, library, MathJax, empty DB/equations, CRUD, export")
             finally:
                 if proc.poll() is None:
