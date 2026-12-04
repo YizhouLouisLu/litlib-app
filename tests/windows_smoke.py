@@ -1,6 +1,6 @@
 import json
-import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,13 +27,13 @@ def make_pdf():
 def main(zip_root):
     exe = Path(zip_root).resolve() / "LitLib.exe"
     assert exe.is_file(), exe
-    with tempfile.TemporaryDirectory(prefix="litlib-webview-") as tmp:
-        home = Path(tmp)
+    home = Path(tempfile.mkdtemp(prefix="litlib-webview-"))
+    try:
         (home / "fixture.json").write_text(json.dumps({"papers": {"test": {"title": "Portable UI fixture"}}}), encoding="utf-8")
         (home / "pdfs").mkdir()
         (home / "pdfs" / "示例.pdf").write_bytes(make_pdf())
         result = home / "smoke-result.txt"
-        app = subprocess.Popen([str(exe), "--smoke", tmp])
+        app = subprocess.Popen([str(exe), "--smoke", str(home)])
         try:
             code = app.wait(timeout=85)
         finally:
@@ -46,6 +46,19 @@ def main(zip_root):
             print((home / "litlib.log").read_text(encoding="utf-8-sig", errors="replace"))
         assert code == 0 and report.startswith("PASS:"), (code, report)
         assert not list((home / "runtime").iterdir()), "backend runtime directory was not removed"
+    finally:
+        # The WebView2 subprocess can still hold profile files for a moment
+        # after LitLib exits. Let it finish before deleting the test profile.
+        for attempt in range(30):
+            try:
+                shutil.rmtree(home)
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                if attempt == 29:
+                    raise
+                time.sleep(0.25)
 
 
 if __name__ == "__main__":
