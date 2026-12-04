@@ -4,7 +4,7 @@
 
 ## 安装与启动
 
-**Windows 11 x64**：从 [最新 Release](../../releases/latest) 下载 `-windows-x64.zip`，解压整个文件夹后双击 `LitLib.exe`。不需另外安装 Python 或 .NET；如缺少 WebView2 Runtime，需先安装。详见 [Windows 版使用说明](windows/README.md)。下方其余安装步骤适用于 macOS。
+**Windows 11 x64 便携版**：从 [最新 Release](https://github.com/YizhouLouisLu/litlib-app/releases/latest) 下载以 `-windows-x64.zip` 结尾的安装包，解压整个文件夹后双击 `LitLib.exe`。不需要另装 Python 或 .NET；如提示缺少 WebView2 Runtime，再按说明安装。详见 [Windows 版使用说明：安装、PDF 与数据、从 Mac 迁移、更新及 PowerShell 调用](windows/README.md)。下方其余安装步骤适用于 macOS。
 
 **从 Release 下载（Apple Silicon）**：在 [最新 Release](../../releases/latest) 下载名称以 `-macos-arm64.zip` 结尾的安装包，解压后将「文献库.app」移入 `~/Applications`，然后打开。发布包使用 ad-hoc 签名，未经过 Apple 公证；如果 macOS 阻止打开，建议在本机从源码构建。应用运行需要 `/usr/bin/python3`（Python 3.8 或以上）；可通过 Xcode 命令行工具安装。
 
