@@ -1,0 +1,14 @@
+/build/
+/dist/
+/server/data/
+/server/seed.json
+.DS_Store
+__pycache__/
+*.py[cod]
+*.sqlite*
+*.db*
+*.pdf
+*.log
+*.zip
+.env
+.env.*

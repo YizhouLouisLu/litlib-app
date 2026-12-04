@@ -1,0 +1,1186 @@
+#!/usr/bin/env python3
+"""文献库 local server.
+
+Python 3.8+ standard library only. Serves the page, keeps the library in SQLite,
+proxies INSPIRE-HEP, downloads arXiv PDFs and serves PDFs from a folder.
+
+Configuration (environment variables):
+  LITLIB_DATA          data folder (SQLite database, backups)   default: ./data
+  LITLIB_PDF_DIR       PDF folder                               default: <data>/pdfs
+  LITLIB_ARXIV_SUBDIR  subfolder of the PDF folder for arXiv downloads   default: arxiv
+  LITLIB_HOST          bind address                             default: 127.0.0.1
+  LITLIB_PORT          port                                     default: 8787
+  LITLIB_TOKEN         password; required when LITLIB_HOST is not a loopback address
+  LITLIB_BACKUP_KEEP   number of daily database backups kept    default: 14
+
+Command line:
+  python3 server.py                     run the server
+  python3 server.py --export FILE.json  write every document to a JSON file
+  python3 server.py --import FILE.json  merge documents from a JSON file (same format)
+  python3 server.py --add ID [ID ...] [--project P] [--depth D] [--json]
+                                        add papers from INSPIRE by arXiv number, DOI, texkey or INSPIRE link
+  python3 server.py --projects          list project ids and names
+
+HTTP for agents: POST /api/add {"ids": [...], "project": "...", "depth": "..."}.
+Send "X-Litlib: 1", or "Authorization: Bearer <LITLIB_TOKEN>" when a password is set.
+"""
+import argparse
+import datetime
+import fnmatch
+import hashlib
+import hmac
+import json
+import os
+import re
+import sqlite3
+import sys
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+VERSION = "2.0"
+ROOT = os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(ROOT, "static")
+
+
+def env(key, default=""):
+    return os.environ.get(key, default)
+
+
+DATA_DIR = os.path.abspath(os.path.expanduser(env("LITLIB_DATA", os.path.join(ROOT, "data"))))
+PDF_DIR = os.path.abspath(os.path.expanduser(env("LITLIB_PDF_DIR", os.path.join(DATA_DIR, "pdfs"))))
+ARXIV_SUB = env("LITLIB_ARXIV_SUBDIR", "arxiv").strip("/")
+HOST = env("LITLIB_HOST", "127.0.0.1")
+PORT = int(env("LITLIB_PORT", "8787"))
+TOKEN = env("LITLIB_TOKEN", "")
+BACKUP_KEEP = int(env("LITLIB_BACKUP_KEEP", "14"))
+COLS = ("papers", "manuscripts", "meta", "projects", "claims", "subs", "equations", "conventions")
+
+# ---------- user-chosen folders ----------
+# HOME_DATA is where the app points LITLIB_DATA (~/Library/Application Support/litlib). It always keeps
+# location.json, which may move the database and the PDF folder somewhere else (another disk, a NAS, a synced folder).
+HOME_DATA = DATA_DIR
+LOC_FILE = os.path.join(HOME_DATA, "location.json")
+ENV_PDF = env("LITLIB_PDF_DIR", "")
+DATA_MISSING = ""   # set when the chosen data folder cannot be reached
+
+
+def read_location():
+    try:
+        with open(LOC_FILE, encoding="utf-8") as f:
+            loc = json.load(f)
+        return loc if isinstance(loc, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        return {}
+
+
+def write_location(loc):
+    os.makedirs(HOME_DATA, exist_ok=True)
+    tmp = LOC_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(loc, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, LOC_FILE)
+
+
+def apply_location():
+    """Resolve DATA_DIR / PDF_DIR from location.json. A PDF folder set in the page wins over the app menu's
+    setting until the app menu's setting changes again."""
+    global DATA_DIR, PDF_DIR, DATA_MISSING
+    loc = read_location()
+    d = loc.get("data")
+    if d:
+        DATA_DIR = d
+        if not os.path.isfile(os.path.join(d, "litlib.sqlite")):
+            DATA_MISSING = d
+    pd = loc.get("pdf")
+    if pd and loc.get("pdfEnv", "") == ENV_PDF:
+        PDF_DIR = pd
+
+
+apply_location()
+ID_RE = re.compile(r"^[A-Za-z0-9_\-.~:@+]{1,200}$")
+ARXIV_RE = re.compile(r"^(\d{4}\.\d{4,5}|[a-z][a-z.-]*(\.[A-Z]{2})?/\d{7})(v\d+)?$")
+TERM_RE = re.compile(r"^[A-Za-z0-9._*-]{3,80}$")
+UA = "litlib/%s (personal literature manager)" % VERSION
+MAX_BODY = 8 * 1024 * 1024
+COOKIE = "litlib_auth"
+
+
+def merge(a, b):
+    """Objects merge recursively; anything else (arrays included) replaces."""
+    for k, v in b.items():
+        if isinstance(v, dict) and isinstance(a.get(k), dict):
+            merge(a[k], v)
+        else:
+            a[k] = v
+    return a
+
+
+class Store:
+    def __init__(self, path):
+        self.path = path
+        self.readonly = False
+        self.lock = threading.Lock()
+        self.con = sqlite3.connect(path, check_same_thread=False)
+        self.con.execute("PRAGMA journal_mode=WAL")
+        self.con.execute(
+            "CREATE TABLE IF NOT EXISTS docs(col TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,"
+            " updated REAL NOT NULL, PRIMARY KEY(col, id))")
+        self.con.execute("CREATE TABLE IF NOT EXISTS state(k INTEGER PRIMARY KEY CHECK(k = 1), rev INTEGER NOT NULL)")
+        self.con.execute("INSERT OR IGNORE INTO state VALUES(1, 0)")
+        self.con.commit()
+
+    def _rev(self):
+        return self.con.execute("SELECT rev FROM state").fetchone()[0]
+
+    def rev(self):
+        with self.lock:
+            return self._rev()
+
+    def _commit(self):
+        self.con.execute("UPDATE state SET rev = rev + 1")
+        self.con.commit()
+        return self._rev()
+
+    def all(self):
+        with self.lock:
+            out = {c: {} for c in COLS}
+            for col, did, data in self.con.execute("SELECT col, id, data FROM docs"):
+                out.setdefault(col, {})[did] = json.loads(data)
+            return out, self._rev()
+
+    def count(self):
+        with self.lock:
+            return dict(self.con.execute("SELECT col, COUNT(*) FROM docs GROUP BY col").fetchall())
+
+    def put(self, col, did, data):
+        with self.lock:
+            self.check_writable()
+            self.con.execute("INSERT OR REPLACE INTO docs VALUES(?, ?, ?, ?)",
+                             (col, did, json.dumps(data, ensure_ascii=False), time.time()))
+            return self._commit()
+
+    def patch(self, col, did, part):
+        with self.lock:
+            self.check_writable()
+            row = self.con.execute("SELECT data FROM docs WHERE col = ? AND id = ?", (col, did)).fetchone()
+            if row is None:
+                raise KeyError(did)
+            data = merge(json.loads(row[0]), part)
+            self.con.execute("UPDATE docs SET data = ?, updated = ? WHERE col = ? AND id = ?",
+                             (json.dumps(data, ensure_ascii=False), time.time(), col, did))
+            return self._commit()
+
+    def delete(self, col, did):
+        with self.lock:
+            self.check_writable()
+            self.con.execute("DELETE FROM docs WHERE col = ? AND id = ?", (col, did))
+            return self._commit()
+
+    def import_docs(self, docs):
+        n = 0
+        with self.lock:
+            self.check_writable()
+            for col in COLS:
+                for did, data in (docs.get(col) or {}).items():
+                    if ID_RE.match(did) and isinstance(data, dict):
+                        self.con.execute("INSERT OR REPLACE INTO docs VALUES(?, ?, ?, ?)",
+                                         (col, did, json.dumps(data, ensure_ascii=False), time.time()))
+                        n += 1
+            self._commit()
+        return n
+
+    def check_writable(self):
+        if self.readonly:
+            raise PermissionError(("数据文件夹 %s 现在连不上（外接硬盘或网络盘没连上？），改动不会保存。连上以后会自动重新打开。" % DATA_MISSING)
+                                  if DATA_MISSING else "数据库只读，改动不会保存。")
+
+    def close(self):
+        with self.lock:
+            try:
+                self.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except Exception:
+                pass
+            self.con.close()
+
+    def backup(self, dest):
+        with self.lock:
+            target = sqlite3.connect(dest)
+            self.con.backup(target)
+            target.close()
+
+
+def backup_loop(store=None):
+    while True:
+        try:
+            store = Handler.store
+            if store.readonly:
+                time.sleep(600); continue
+            folder = os.path.join(DATA_DIR, "backups")
+            os.makedirs(folder, exist_ok=True)
+            name = "litlib-%s.sqlite" % datetime.date.today().isoformat()
+            dest = os.path.join(folder, name)
+            if not os.path.exists(dest):
+                store.backup(dest)
+                old = sorted(f for f in os.listdir(folder) if f.startswith("litlib-") and f.endswith(".sqlite"))
+                for f in old[:-BACKUP_KEEP] if BACKUP_KEEP > 0 else []:
+                    os.remove(os.path.join(folder, f))
+        except Exception as e:  # keep serving even if a backup fails
+            log("backup failed: %s" % e)
+        time.sleep(3600)
+
+
+def log(msg):
+    sys.stderr.write("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+
+
+def safe_path(rel):
+    """Resolve rel inside PDF_DIR; refuse anything that escapes it."""
+    base = os.path.realpath(PDF_DIR)
+    p = os.path.realpath(os.path.join(base, rel.lstrip("/")))
+    if os.path.commonpath([p, base]) != base:
+        raise PermissionError("path outside the PDF folder")
+    return p
+
+
+def http_get(url, timeout=30, limit=80 * 1024 * 1024):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(limit)
+
+
+def inspire(q):
+    url = "https://inspirehep.net/api/literature?" + urllib.parse.urlencode({"q": q, "format": "bibtex", "size": "3"})
+    return http_get(url, timeout=25).decode("utf-8", "replace")
+
+
+# ---------- BibTeX and identifiers (mirrors the page's JavaScript) ----------
+DEPTHS = ("unread", "abstract", "read", "eqcheck", "rederived")
+ACC = {'"': "\u0308", "'": "\u0301", "`": "\u0300", "^": "\u0302", "~": "\u0303", "=": "\u0304", ".": "\u0307",
+       "c": "\u0327", "v": "\u030C", "u": "\u0306", "H": "\u030B", "k": "\u0328"}
+
+
+def accents(s):
+    s = re.sub(r"\\([\"'`^~=.])\s*\{?\\?([A-Za-z])\}?", lambda m: ("ı" if m.group(2) == "i" else m.group(2)) + ACC[m.group(1)], s)
+    s = re.sub(r"\\([cvuHk])\s*\{\\?([A-Za-z])\}", lambda m: m.group(2) + ACC[m.group(1)], s)
+    s = re.sub(r"\\([cvuHk])\s+([A-Za-z])", lambda m: m.group(2) + ACC[m.group(1)], s)
+    s = re.sub(r"\{?\\ss\}?", "ß", s)
+    s = re.sub(r"\{?\\([oO])\}?(?![A-Za-z])", lambda m: "ø" if m.group(1) == "o" else "Ø", s)
+    s = re.sub(r"\{?\\([lL])\}?(?![A-Za-z])", lambda m: "ł" if m.group(1) == "l" else "Ł", s)
+    return unicodedata.normalize("NFC", s)
+
+
+def clean(s):
+    out = []
+    for x in re.split(r"(\$[^$]*\$)", s or ""):
+        if x.startswith("$") and len(x) > 1:
+            out.append(x)
+        else:
+            y = accents(x).replace("\\{", "\x01").replace("\\}", "\x02")
+            y = re.sub(r"[{}]", "", y).replace("\x01", "{").replace("\x02", "}").replace("\\&", "&").replace("~", " ")
+            out.append(y)
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
+def fmt_authors(a):
+    if not a:
+        return ""
+    res = []
+    for x in re.split(r"\s+and\s+", a):
+        x = clean(x)
+        if x == "others":
+            res.append("et al.")
+            continue
+        if "," in x:
+            i = x.index(",")
+            last, first = x[:i].strip(), x[i + 1:].strip()
+        else:
+            w = x.split(" ")
+            last, first = w[-1], " ".join(w[:-1])
+        ini = " ".join("-".join((p[0] + ".") if p else "" for p in w.split("-")) for w in re.split(r"[\s.]+", first) if w)
+        res.append((ini + " " if ini else "") + last)
+    return ", ".join(res)
+
+
+def bib_fields(b):
+    f, pos, rx = {}, 0, re.compile(r"([A-Za-z][\w-]*)\s*=\s*")
+    while True:
+        m = rx.search(b, pos)
+        if not m:
+            break
+        p = m.end()
+        c = b[p:p + 1]
+        if c == "{":
+            d, q = 0, p
+            while q < len(b):
+                ch = b[q]
+                if ch == "\\":
+                    q += 2
+                    continue
+                if ch == "{":
+                    d += 1
+                elif ch == "}":
+                    d -= 1
+                    if d == 0:
+                        break
+                q += 1
+            v, pos = b[p + 1:q], q + 1
+        elif c == '"':
+            q = p + 1
+            while q < len(b) and not (b[q] == '"' and b[q - 1] != "\\"):
+                q += 1
+            v, pos = b[p + 1:q], q + 1
+        else:
+            mm = re.match(r"[^,}\s]+", b[p:])
+            v = mm.group(0) if mm else ""
+            pos = p + len(v) + 1
+        f[m.group(1).lower()] = re.sub(r"\s+", " ", v).strip()
+    return f
+
+
+def parse_bib(src):
+    out, i = [], 0
+    while True:
+        i = src.find("@", i)
+        if i < 0:
+            break
+        m = re.match(r"@(\w+)\s*\{\s*([^,\s{}]+)\s*,", src[i:])
+        if not m or m.group(1).lower() in ("comment", "string", "preamble"):
+            i += 1
+            continue
+        k = src.find("{", i)
+        d, p = 0, k
+        while p < len(src):
+            c = src[p]
+            if c == "\\":
+                p += 2
+                continue
+            if c == "{":
+                d += 1
+            elif c == "}":
+                d -= 1
+                if d == 0:
+                    break
+            p += 1
+        out.append({"type": m.group(1).lower(), "key": m.group(2), "f": bib_fields(src[i + m.end():p]), "raw": src[i:p + 1].strip()})
+        i = p + 1
+    return out
+
+
+def ident(s):
+    s = re.sub(r"^arxiv:\s*", "", str(s or "").strip(), flags=re.I)
+    if not s:
+        return None
+    m = re.search(r"arxiv\.org/(?:abs|pdf)/([^\s?#]+?)(?:\.pdf)?$", s, re.I)
+    if m:
+        s = m.group(1)
+    m = re.search(r"inspirehep\.net/(?:api/)?literature/(\d+)", s)
+    if m:
+        return "recid:" + m.group(1)
+    m = re.search(r"doi\.org/(10\.\S+)$", s, re.I)
+    if m:
+        s = m.group(1)
+    if re.fullmatch(r'10\.\d{4,9}/[^\s"]+', s):
+        return 'doi:"%s"' % s
+    if re.fullmatch(r"\d{4}\.\d{4,5}(v\d+)?", s) or re.fullmatch(r"[a-z][a-z.-]*(\.[A-Z]{2})?/\d{7}(v\d+)?", s):
+        return "arxiv:" + re.sub(r"v\d+$", "", s)
+    if re.fullmatch(r'[^\s:"]+:\d{4}[a-z]{2,3}', s):
+        return 'texkey:"%s"' % s
+    return None
+
+
+def id_of(k):
+    s = re.sub(r"[^A-Za-z0-9_\-.~:@+]", "_", str(k).strip())[:180]
+    if not s or re.fullmatch(r"\.+", s):
+        s = "_" + s
+    return s
+
+
+def project_list(docs):
+    """Projects shared with the 项目台 pages; the old 文献库 list is the fallback before an import."""
+    out = [{"id": k, "name": v.get("short") or v.get("name") or k, "full": v.get("name") or ""}
+           for k, v in sorted((docs.get("projects") or {}).items(), key=lambda kv: (float(kv[1].get("order") or 0), kv[0]))
+           if v.get("name") or v.get("short")]
+    if out:
+        return out
+    return (((docs.get("meta") or {}).get("projects") or {}).get("list")) or []
+
+
+def find_project(docs, project):
+    plist = project_list(docs)
+    for p in plist:
+        if project == p.get("id") or project.strip().lower() in (str(p.get("name", "")).strip().lower(), str(p.get("full", "")).strip().lower()):
+            return p["id"]
+    raise ValueError("没有这个项目：%s。现有项目：%s" % (project, "；".join("%s（id: %s）" % (p.get("name"), p.get("id")) for p in plist) or "无"))
+
+
+def upsert(store, docs, e, pid, depth):
+    f, did = e["f"], id_of(e["key"])
+    ex = docs["papers"].get(did)
+    jr = clean(f.get("journal", ""))
+    if jr and f.get("volume"):
+        jr += " " + f["volume"]
+    if jr and f.get("pages"):
+        jr += ", " + re.sub(r"-{2,}", "–", f["pages"])
+    meta = {"key": e["key"], "title": clean(f.get("title")),
+            "authors": ((clean(f["collaboration"]) + " Collaboration: ") if f.get("collaboration") else "") + fmt_authors(f.get("author")),
+            "year": f.get("year", ""), "eprint": f.get("eprint", ""), "doi": f.get("doi", ""), "journal": jr,
+            "checked": datetime.date.today().isoformat()}
+    if e.get("raw"):
+        meta["bibtex"] = e["raw"]
+    if ex:
+        meta = {k: v for k, v in meta.items() if v != ""}
+        if f.get("journal") and (ex.get("pub") or "arxiv") == "arxiv":
+            meta["pub"] = "published"
+        if pid and pid not in (ex.get("projects") or []):
+            meta["projects"] = list(ex.get("projects") or []) + [pid]
+        if depth:
+            meta["depth"] = depth
+        store.patch("papers", did, meta)
+        merge(ex, meta)
+        return "updated"
+    doc = {"bibtex": "", "checked": ""}
+    doc.update(meta)
+    doc.update({"pub": "published" if f.get("journal") else "arxiv", "depth": depth or "unread", "projects": [pid] if pid else [],
+                "tags": "", "drive": "", "skeleton": {}, "conv": {}, "eqs": [], "notes": "", "rel": [], "added": int(time.time() * 1000)})
+    store.put("papers", did, doc)
+    docs["papers"][did] = doc
+    return "added"
+
+
+def add_papers(store, ids, project=None, depth=None):
+    """Look each identifier up on INSPIRE and add or update it. Returns one result per identifier."""
+    docs, _ = store.all()
+    pid = find_project(docs, project) if project else None
+    if depth and depth not in DEPTHS:
+        raise ValueError("阅读深度只能是：" + ", ".join(DEPTHS))
+    results = []
+    for raw in ids:
+        raw = str(raw).strip()
+        if not raw:
+            continue
+        q = ident(raw)
+        if not q:
+            results.append({"input": raw, "status": "unrecognized"})
+            continue
+        try:
+            es = parse_bib(inspire(q))
+        except Exception as ex:
+            results.append({"input": raw, "status": "error", "error": str(ex)})
+            continue
+        if not es:
+            results.append({"input": raw, "status": "not_found"})
+        else:
+            e = es[0]
+            status = upsert(store, docs, e, pid, depth)
+            r = {"input": raw, "status": status, "key": e["key"], "title": clean(e["f"].get("title"))}
+            if len(es) > 1:
+                r["note"] = "INSPIRE 返回多条匹配，取第一条"
+            results.append(r)
+        time.sleep(0.4)  # INSPIRE allows about 15 requests per 5 seconds
+    return results
+
+
+# ---------- one-time import of the 科研项目台 (claude.ai) export ----------
+READ_TO_DEPTH = {"": None, "unread": "unread", "abstract": "abstract", "read": "read"}
+
+
+def norm_eprint(e):
+    return re.sub(r"v\d+$", "", str(e or "").strip().lower().replace("arxiv:", ""))
+
+
+def blank_paper(key):
+    return {"key": key, "title": "", "authors": "", "year": "", "eprint": "", "doi": "", "journal": "", "bibtex": "", "checked": "",
+            "pub": "arxiv", "depth": "unread", "projects": [], "tags": "", "drive": "", "skeleton": {}, "conv": {}, "eqs": [],
+            "notes": "", "rel": [], "added": int(time.time() * 1000)}
+
+
+def import_board(store, S, lookup=True):
+    """Merge a 科研项目台 export (the object its “导出 JSON” copies) into this database.
+    Board projects/claims/subs/conventions are written as they are; references become papers
+    (matched to existing papers by arXiv number, DOI or texkey); equation states become overrides."""
+    if not isinstance(S, dict) or not isinstance(S.get("projects"), list):
+        raise ValueError("这不是科研项目台导出的 JSON（缺少 projects 列表）")
+    rep = {"projects": 0, "claims": 0, "subs": 0, "conventions": 0, "equations": 0, "papers_new": 0, "papers_matched": 0,
+           "papers_inspire": 0, "papers_provisional": [], "project_map": {}, "skipped": []}
+    ok = lambda i: isinstance(i, str) and ID_RE.match(i)
+    board_ids = set()
+    for p in S["projects"]:
+        pid = p.get("id")
+        if not ok(pid):
+            rep["skipped"].append("项目 %r" % pid); continue
+        if not any(p.get(k) for k in ("name", "short", "goal", "next", "milestones")):
+            continue  # empty card left over from “新建”
+        d = {k: v for k, v in p.items() if k != "id"}
+        store.put("projects", pid, d); board_ids.add(pid); rep["projects"] += 1
+    for col in ("subs", "conventions"):
+        for it in S.get(col) or []:
+            if ok(it.get("id")):
+                store.put(col, it["id"], {k: v for k, v in it.items() if k != "id"}); rep[col] += 1
+    for e in S.get("equations") or []:
+        if ok(e.get("id")):
+            store.put("equations", e["id"], {"project": e.get("project", ""), "eqstatus": e.get("eqstatus", ""), "note": e.get("note", ""),
+                                             "updatedAt": e.get("updatedAt", "")})
+            rep["equations"] += 1
+    # old 文献库 projects → board projects
+    docs, _ = store.all()
+    old = (((docs.get("meta") or {}).get("projects") or {}).get("list")) or []
+    names = {pid: str((docs["projects"][pid].get("short") or "") + " " + (docs["projects"][pid].get("name") or "")).lower() for pid in docs["projects"]}
+    pmap, top = {}, max([float(v.get("order") or 0) for v in docs["projects"].values()] or [0])
+    for lp in old:
+        lid, lname = lp.get("id"), str(lp.get("name") or "").strip()
+        tgt = lid if lid in docs["projects"] else None
+        if not tgt:
+            tgt = next((pid for pid, nm in names.items() if lname and lname.lower() in nm), None)
+        if not tgt:
+            top += 1; tgt = lid
+            store.put("projects", tgt, {"name": lname or lid, "short": lname or lid, "stage": "idea", "goal": "", "next": [], "milestones": [],
+                                         "venue": "", "version": "", "path": "", "order": top, "updatedAt": datetime.date.today().isoformat()})
+        pmap[lid] = tgt
+    rep["project_map"] = pmap
+    for did, pa in list(docs["papers"].items()):
+        pr = pa.get("projects") or []
+        nu = list(dict.fromkeys(pmap.get(x, x) for x in pr))
+        if nu != pr:
+            store.patch("papers", did, {"projects": nu}); pa["projects"] = nu
+    # board references → papers
+    by_e = {norm_eprint(p.get("eprint")): did for did, p in docs["papers"].items() if p.get("eprint")}
+    by_d = {str(p.get("doi")).lower(): did for did, p in docs["papers"].items() if p.get("doi")}
+    by_k = {p.get("key"): did for did, p in docs["papers"].items() if p.get("key")}
+    tnorm = lambda t: re.sub(r"[^0-9a-z]+", "", clean(t or "").lower())
+    by_t = {tnorm(p.get("title")): did for did, p in docs["papers"].items() if len(tnorm(p.get("title"))) >= 12}
+    refmap = {}
+    for r in S.get("refs") or []:
+        rid = r.get("id"); key, ax, doi = (r.get("key") or "").strip(), norm_eprint(r.get("arxiv")), str(r.get("doi") or "").strip().lower()
+        did = by_k.get(key) if key else None
+        did = did or (by_e.get(ax) if ax else None) or (by_d.get(doi) if doi else None) or by_t.get(tnorm(r.get("title")))
+        if did:
+            rep["papers_matched"] += 1
+        elif lookup and (ax or doi or key or r.get("journal")):
+            q = ident(r.get("arxiv") or "") or (ident(r.get("doi") or "") if doi else None) or (ident(key) if key else None)
+            try:
+                es = parse_bib(inspire(q)) if q else []
+            except Exception as ex:
+                es = []; log("import: INSPIRE lookup %s failed: %r" % (q, ex))
+            if not es and r.get("journal"):
+                m = re.match(r"^\s*(.*?\S)\s+(\d+)\s*,\s*([A-Za-z]?\d+)", r["journal"])
+                if m:
+                    pub = "%s,%s,%s" % (re.sub(r"\.\s+", ".", m.group(1)), m.group(2), m.group(3))
+                    try:
+                        cand = parse_bib(inspire('j "%s"' % pub))
+                    except Exception as ex:
+                        cand = []; log("import: INSPIRE journal lookup %s failed: %r" % (pub, ex))
+                    want = tnorm(r.get("title"))
+                    cand = [e for e in cand if want and tnorm(e["f"].get("title")) == want]
+                    es = cand[:1]
+                    time.sleep(0.4)
+            if es and es[0]["key"] in by_k:
+                did = by_k[es[0]["key"]]; rep["papers_matched"] += 1; es = []
+            if es:
+                upsert(store, docs, es[0], None, None); did = id_of(es[0]["key"]); rep["papers_inspire"] += 1
+                by_k[es[0]["key"]] = did
+                time.sleep(0.4)
+        if not did:
+            k = key or ("ref-" + str(rid))
+            did = id_of(k)
+            if did not in docs["papers"]:
+                d = blank_paper(k)
+                d.update({"title": r.get("title", ""), "authors": r.get("authors", ""), "year": str(r.get("year") or ""),
+                          "eprint": r.get("arxiv", ""), "doi": r.get("doi", ""), "journal": r.get("journal", ""),
+                          "pub": "published" if r.get("journal") else "arxiv"})
+                store.put("papers", did, d); docs["papers"][did] = d; rep["papers_new"] += 1
+                if not key:
+                    rep["papers_provisional"].append(k)
+        pa = docs["papers"][did]
+        ch = {}
+        pr = list(dict.fromkeys(list(pa.get("projects") or []) + [x for x in (r.get("projects") or []) if x in board_ids]))
+        if pr != (pa.get("projects") or []):
+            ch["projects"] = pr
+        dp = READ_TO_DEPTH.get(r.get("read") or "")
+        if dp and (pa.get("depth") or "unread") == "unread" and dp != "unread":
+            ch["depth"] = dp
+        if r.get("bib") == "checked" and not pa.get("checked") and not key.startswith("ref-") and key:
+            ch["checked"] = str(r.get("updatedAt") or "")[:10]
+        if r.get("bib") == "mismatch":
+            ch["bibFlag"] = "mismatch"
+        for f in ("summary", "relevance"):
+            if r.get(f) and not pa.get(f):
+                ch[f] = r[f]
+        if r.get("note") and r["note"] not in (pa.get("notes") or ""):
+            ch["notes"] = ((pa.get("notes") or "") + ("\n\n" if pa.get("notes") else "") + r["note"]).strip()
+        if ch:
+            store.patch("papers", did, ch); merge(pa, ch)
+        if ok(rid):
+            refmap[rid] = did
+    for c in S.get("claims") or []:
+        if not ok(c.get("id")):
+            continue
+        d = {k: v for k, v in c.items() if k != "id"}
+        if d.get("refs"):
+            d["refs"] = [refmap.get(x, x) for x in d["refs"]]
+        store.put("claims", c["id"], d); rep["claims"] += 1
+    store.put("meta", "board", {"imported": datetime.datetime.now().isoformat(timespec="seconds"), "projectMap": pmap, "refMap": refmap})
+    return rep
+
+
+# ---------- folder picker and switching ----------
+def fs_places():
+    h = os.path.expanduser("~")
+    out = [("主目录", h), ("文稿", os.path.join(h, "Documents")), ("桌面", os.path.join(h, "Desktop")), ("下载", os.path.join(h, "Downloads")),
+           ("iCloud 云盘", os.path.join(h, "Library", "Mobile Documents", "com~apple~CloudDocs"))]
+    cs = os.path.join(h, "Library", "CloudStorage")
+    try:
+        for n in sorted(os.listdir(cs)):
+            if not n.startswith("."):
+                out.append((n.split("-")[0].replace("GoogleDrive", "Google Drive") + ("（" + n.split("-", 1)[1] + "）" if "-" in n else ""), os.path.join(cs, n)))
+    except Exception:
+        pass
+    try:
+        for n in sorted(os.listdir("/Volumes")):
+            if not n.startswith(".") and n != "Macintosh HD":
+                out.append(("磁盘：" + n, os.path.join("/Volumes", n)))
+    except Exception:
+        pass
+    out += [("文献库默认位置", HOME_DATA)]
+    return [{"label": a, "path": b} for a, b in out if os.path.isdir(b)]
+
+
+def fs_list(path):
+    path = os.path.realpath(os.path.expanduser(path or "~"))
+    if not os.path.isdir(path):
+        raise ValueError("文件夹不存在：%s" % path)
+    try:
+        names = os.listdir(path)
+    except PermissionError:
+        raise PermissionError("macOS 没有允许文献库读取这个文件夹。到“系统设置 → 隐私与安全性 → 文件与文件夹”里给文献库授权，或者换一个文件夹。")
+    dirs, pdfs = [], 0
+    for n in sorted(names, key=lambda x: x.lower()):
+        if n.startswith("."):
+            continue
+        fp = os.path.join(path, n)
+        if os.path.isdir(fp) and not n.endswith((".app", ".photoslibrary")):
+            dirs.append({"name": n, "path": fp})
+        elif n.lower().endswith(".pdf"):
+            pdfs += 1
+    parent = os.path.dirname(path)
+    return {"path": path, "parent": parent if parent != path else "", "dirs": dirs[:500], "pdfs": pdfs,
+            "hasLibrary": os.path.isfile(os.path.join(path, "litlib.sqlite")), "writable": os.access(path, os.W_OK),
+            "synced": any(k in path for k in ("/Library/CloudStorage/", "/Mobile Documents/", "/Dropbox", "/OneDrive"))}
+
+
+def fs_mkdir(path, name):
+    name = str(name or "").strip()
+    if not name or "/" in name or name.startswith("."):
+        raise ValueError("文件夹名不合法")
+    p = os.path.join(os.path.realpath(os.path.expanduser(path)), name)
+    os.makedirs(p, exist_ok=False)
+    return p
+
+
+def set_pdf_dir(path):
+    global PDF_DIR
+    path = os.path.realpath(os.path.expanduser(str(path or "").strip()))
+    if not os.path.isdir(path):
+        raise ValueError("文件夹不存在：%s" % path)
+    loc = read_location()
+    loc.update({"pdf": path, "pdfEnv": ENV_PDF})
+    write_location(loc)
+    PDF_DIR = path
+    log("PDF folder set to %s" % path)
+    return {"pdfDir": PDF_DIR}
+
+
+def set_data_dir(path, mode):
+    """mode "move": copy the current database into an empty folder and continue there;
+    mode "use": open the database that is already in that folder."""
+    global DATA_DIR, DATA_MISSING
+    new = os.path.realpath(os.path.expanduser(str(path or "").strip()))
+    if not os.path.isdir(new):
+        raise ValueError("文件夹不存在：%s" % new)
+    if not os.access(new, os.W_OK):
+        raise ValueError("这个文件夹不能写入：%s" % new)
+    cur, old = os.path.realpath(DATA_DIR), Handler.store
+    target = os.path.join(new, "litlib.sqlite")
+    if new == cur and not DATA_MISSING:
+        return {"data": DATA_DIR, "changed": False}
+    if mode == "move":
+        if old.readonly:
+            raise ValueError("当前数据文件夹连不上，没有可以移动的数据。请选“使用这里已有的数据”。")
+        if os.path.exists(target):
+            raise ValueError("这个文件夹里已经有一个文献库数据库（litlib.sqlite）。要用它请选“使用这里已有的数据”，或者换一个空文件夹。")
+        old.backup(target)
+        ns = Store(target)
+        if ns.count() != old.count() or ns.rev() != old.rev():
+            ns.close()
+            os.replace(target, target + ".failed")
+            raise ValueError("复制后的数据库和原来的不一致，已放弃移动，原数据没有改动。")
+        old.readonly = True
+        Handler.store = ns
+        old.close()
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        moved = old.path + ".moved-" + stamp
+        try:
+            os.replace(old.path, moved)
+            for ext in ("-wal", "-shm"):
+                if os.path.exists(old.path + ext):
+                    os.replace(old.path + ext, moved + ext)
+        except Exception as e:
+            log("could not rename the old database: %r" % e)
+            moved = old.path
+    elif mode == "use":
+        if not os.path.isfile(target):
+            raise ValueError("这个文件夹里没有文献库数据库（litlib.sqlite）。要把现有数据搬过去，请选“把现有数据移到这里”。")
+        ns = Store(target)
+        Handler.store = ns
+        if not old.readonly:
+            old.readonly = True
+        old.close()
+        moved = ""
+    else:
+        raise ValueError("mode 只能是 move 或 use")
+    DATA_DIR, DATA_MISSING = new, ""
+    loc = read_location()
+    if os.path.realpath(new) == os.path.realpath(HOME_DATA):
+        loc.pop("data", None)
+    else:
+        loc["data"] = new
+    write_location(loc)
+    log("data folder set to %s (%s)" % (new, mode))
+    return {"data": DATA_DIR, "changed": True, "oldCopy": moved}
+
+
+def reconnect_data():
+    """Called when the chosen data folder was missing at start-up: open it once it is back."""
+    global DATA_MISSING
+    if DATA_MISSING and os.path.isfile(os.path.join(DATA_MISSING, "litlib.sqlite")):
+        old = Handler.store
+        Handler.store = Store(os.path.join(DATA_MISSING, "litlib.sqlite"))
+        old.close()
+        log("data folder %s is back" % DATA_MISSING)
+        DATA_MISSING = ""
+        return True
+    return False
+
+
+ARX_LOCK = threading.Lock()
+ARX_LAST = [0.0]
+
+
+def arxiv_pdf(eprint, key):
+    eprint = eprint.strip()
+    if not ARXIV_RE.match(eprint):
+        raise ValueError("不是有效的 arXiv 号：%s" % eprint)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", key or eprint).strip("_.") or "paper"
+    rel = (ARXIV_SUB + "/" if ARXIV_SUB else "") + stem + ".pdf"
+    dest = safe_path(rel)
+    if os.path.exists(dest):
+        return rel, False
+    with ARX_LOCK:  # arXiv asks automated downloads to stay slow
+        wait = 3.0 - (time.time() - ARX_LAST[0])
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            data = http_get("https://arxiv.org/pdf/" + eprint, timeout=90)
+        finally:
+            ARX_LAST[0] = time.time()
+    if not data.startswith(b"%PDF"):
+        raise ValueError("arXiv 没有返回 PDF（可能是这篇只有其他格式，或被限流）")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = dest + ".part"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, dest)
+    return rel, True
+
+
+def find_pdfs(terms, limit=30, tmax=20.0):
+    pats = ["*%s*" % t.lower() for t in terms]
+    res, t0 = [], time.time()
+    if not os.path.isdir(PDF_DIR):
+        return res
+    for dp, dn, fn in os.walk(PDF_DIR):
+        dn[:] = [d for d in dn if not d.startswith((".", "@", "#"))]  # hidden, Synology @eaDir, #recycle
+        for f in fn:
+            fl = f.lower()
+            if fl.endswith(".pdf") and any(fnmatch.fnmatchcase(fl, p) for p in pats):
+                res.append(os.path.relpath(os.path.join(dp, f), PDF_DIR).replace(os.sep, "/"))
+                if len(res) >= limit:
+                    return res
+        if time.time() - t0 > tmax:
+            break
+    return sorted(res)
+
+
+def auth_value():
+    return hmac.new(TOKEN.encode(), b"litlib-session", hashlib.sha256).hexdigest()
+
+
+LOGIN_PAGE = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>文献库 · 登录</title>
+<style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;
+font:16px/1.5 ui-sans-serif,-apple-system,"PingFang SC",sans-serif;background:light-dark(#f7f7f5,#191919);color:light-dark(#37352f,#e3e2e0)}
+form{background:light-dark(#fff,#202020);padding:28px;border-radius:12px;width:min(340px,90vw);box-shadow:0 8px 30px rgba(0,0,0,.12)}
+h1{font-size:22px;margin:0 0 14px}input,button{font:inherit;width:100%;min-height:42px;border-radius:6px;box-sizing:border-box}
+input{border:1px solid light-dark(#e9e9e7,#3a3a3a);background:transparent;color:inherit;padding:8px 10px;margin-bottom:10px}
+button{border:0;background:#2383e2;color:#fff;cursor:pointer}p{color:#e03e3e;min-height:1.5em;margin:8px 0 0;font-size:14px}</style></head>
+<body><form id="f"><h1>文献库</h1><input type="password" id="pw" placeholder="密码" autocomplete="current-password" autofocus aria-label="密码">
+<button>登录</button><p id="m" role="status"></p></form>
+<script>document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();
+const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json','X-Litlib':'1'},body:JSON.stringify({password:document.getElementById('pw').value})});
+if(r.ok)location.href='/';else document.getElementById('m').textContent='密码不对';});</script></body></html>"""
+
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; "
+       "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "litlib/" + VERSION
+    protocol_version = "HTTP/1.1"
+    store = None
+
+    def log_message(self, fmt, *args):
+        pass
+
+    # ---------- helpers ----------
+    def send(self, code, body=b"", ctype="application/json; charset=utf-8", headers=None):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        hdrs = dict(headers or {})
+        self.send_header("Cache-Control", hdrs.pop("Cache-Control", "no-store"))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", CSP)
+        for k, v in hdrs.items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def json(self, obj, code=200, headers=None):
+        self.send(code, json.dumps(obj, ensure_ascii=False), headers=headers)
+
+    def error(self, code, msg):
+        self.json({"error": msg}, code)
+
+    def bearer_ok(self):
+        h = self.headers.get("Authorization") or ""
+        return bool(TOKEN) and h.startswith("Bearer ") and hmac.compare_digest(h[7:].strip(), TOKEN)
+
+    def authed(self):
+        if not TOKEN or self.bearer_ok():
+            return True
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE and hmac.compare_digest(v, auth_value()):
+                return True
+        return False
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_BODY:
+            raise ValueError("请求太大")
+        raw = self.rfile.read(n) if n else b""
+        if not raw:
+            return None
+        if "application/json" not in (self.headers.get("Content-Type") or ""):
+            raise ValueError("需要 JSON")
+        return json.loads(raw.decode("utf-8"))
+
+    def csrf_ok(self):
+        # A custom header cannot be sent cross-site without a CORS preflight, which this server never grants.
+        return self.headers.get("X-Litlib") == "1" or self.bearer_ok()
+
+    # ---------- routing ----------
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        u = urllib.parse.urlsplit(self.path)
+        path, qs = u.path, urllib.parse.parse_qs(u.query)
+        try:
+            if path == "/login":
+                return self.send(200, LOGIN_PAGE, "text/html; charset=utf-8")
+            if not self.authed():
+                if path.startswith("/api/") or path.startswith("/pdf/"):
+                    return self.error(401, "需要登录")
+                return self.send(302, b"", headers={"Location": "/login"})
+            if path in ("/", "/index.html", "/board"):
+                return self.static("board.html")
+            if path in ("/library", "/library/"):
+                return self.static("index.html")
+            if path.startswith("/static/"):
+                return self.static(path[len("/static/"):])
+            if path == "/api/all":
+                docs, rev = self.store.all()
+                docs["rev"] = rev
+                return self.json(docs)
+            if path == "/api/rev":
+                if DATA_MISSING:
+                    reconnect_data()
+                return self.json({"rev": self.store.rev(), "warn": DATA_MISSING and ("数据文件夹 %s 连不上，现在显示的是空库，改动不会保存。" % DATA_MISSING)})
+            if path == "/api/fs/places":
+                return self.json({"places": fs_places()})
+            if path == "/api/fs/list":
+                return self.json(fs_list((qs.get("path") or [""])[0]))
+            if path == "/api/info":
+                return self.json({"version": VERSION, "data": DATA_DIR, "homeData": HOME_DATA, "dataMissing": DATA_MISSING, "pdfDir": PDF_DIR, "pdfDirExists": os.path.isdir(PDF_DIR),
+                                  "arxivSubdir": ARXIV_SUB, "auth": bool(TOKEN), "counts": self.store.count(), "rev": self.store.rev()})
+            if path == "/api/export":
+                docs, rev = self.store.all()
+                name = "litlib-export-%s.json" % datetime.date.today().isoformat()
+                return self.send(200, json.dumps(docs, ensure_ascii=False, indent=1), "application/json; charset=utf-8",
+                                 {"Content-Disposition": 'attachment; filename="%s"' % name})
+            if path == "/api/inspire":
+                q = (qs.get("q") or [""])[0].strip()
+                if not q or len(q) > 300:
+                    return self.error(400, "查询为空或太长")
+                return self.send(200, inspire(q), "text/plain; charset=utf-8")
+            if path == "/api/pdf-find":
+                terms = [t for t in qs.get("t", []) if TERM_RE.match(t)][:6]
+                if not terms:
+                    return self.error(400, "没有可用的查找词")
+                return self.json({"files": find_pdfs(terms)})
+            if path.startswith("/pdf/"):
+                return self.pdf(urllib.parse.unquote(path[len("/pdf/"):]))
+            return self.error(404, "没有这个地址")
+        except urllib.error.URLError as e:
+            return self.error(502, "外部网站连不上：%s" % getattr(e, "reason", e))
+        except PermissionError as e:
+            return self.error(403, str(e))
+        except Exception as e:
+            log("GET %s failed: %r" % (path, e))
+            return self.error(500, str(e))
+
+    def do_POST(self):
+        path = urllib.parse.urlsplit(self.path).path
+        try:
+            if path != "/api/login" and not self.authed():
+                return self.error(401, "需要登录")
+            if not self.csrf_ok():
+                return self.error(403, "缺少请求头")
+            if path == "/api/login":
+                body = self.body() or {}
+                if TOKEN and hmac.compare_digest(str(body.get("password", "")), TOKEN):
+                    cookie = "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000" % (COOKIE, auth_value())
+                    return self.json({"ok": True}, headers={"Set-Cookie": cookie})
+                time.sleep(1.0)
+                return self.error(401, "密码不对")
+            if not self.authed():
+                return self.error(401, "需要登录")
+            if path == "/api/logout":
+                return self.json({"ok": True}, headers={"Set-Cookie": "%s=; Path=/; Max-Age=0" % COOKIE})
+            if path == "/api/add":
+                body = self.body() or {}
+                ids = body.get("ids") or []
+                if isinstance(ids, str):
+                    ids = re.split(r"[\s,;]+", ids)
+                if not isinstance(ids, list) or not ids:
+                    raise ValueError("ids 不能为空")
+                if len(ids) > 50:
+                    raise ValueError("一次最多 50 个")
+                return self.json({"results": add_papers(self.store, ids, body.get("project") or None, body.get("depth") or None)})
+            if path == "/api/settings/pdf":
+                return self.json(set_pdf_dir((self.body() or {}).get("path")))
+            if path == "/api/settings/data":
+                b = self.body() or {}
+                return self.json(set_data_dir(b.get("path"), b.get("mode")))
+            if path == "/api/fs/mkdir":
+                b = self.body() or {}
+                return self.json({"path": fs_mkdir(b.get("path"), b.get("name"))})
+            if path == "/api/import-board":
+                body = self.body()
+                return self.json(import_board(self.store, body, lookup=True))
+            if path == "/api/arxiv-pdf":
+                body = self.body() or {}
+                rel, created = arxiv_pdf(str(body.get("eprint", "")), str(body.get("key", "")))
+                return self.json({"path": rel, "created": created})
+            return self.error(404, "没有这个地址")
+        except ValueError as e:
+            return self.error(400, str(e))
+        except urllib.error.HTTPError as e:
+            return self.error(502, "外部网站返回 %s" % e.code)
+        except urllib.error.URLError as e:
+            return self.error(502, "外部网站连不上：%s" % getattr(e, "reason", e))
+        except Exception as e:
+            log("POST %s failed: %r" % (path, e))
+            return self.error(500, str(e))
+
+    def doc_route(self):
+        parts = urllib.parse.urlsplit(self.path).path.split("/")
+        if len(parts) != 5 or parts[1] != "api" or parts[2] != "doc":
+            raise LookupError
+        col, did = parts[3], urllib.parse.unquote(parts[4])
+        if col not in COLS or not ID_RE.match(did):
+            raise ValueError("集合或文档名不合法")
+        return col, did
+
+    def mutate(self, fn):
+        try:
+            if not self.authed():
+                return self.error(401, "需要登录")
+            if not self.csrf_ok():
+                return self.error(403, "缺少请求头")
+            col, did = self.doc_route()
+            return self.json({"rev": fn(col, did)})
+        except LookupError:
+            return self.error(404, "没有这个地址")
+        except KeyError:
+            return self.error(404, "文档不存在")
+        except ValueError as e:
+            return self.error(400, str(e))
+        except Exception as e:
+            log("%s %s failed: %r" % (self.command, self.path, e))
+            return self.error(500, str(e))
+
+    def do_PUT(self):
+        def fn(col, did):
+            data = self.body()
+            if not isinstance(data, dict):
+                raise ValueError("文档必须是 JSON 对象")
+            return self.store.put(col, did, data)
+        self.mutate(fn)
+
+    def do_PATCH(self):
+        def fn(col, did):
+            data = self.body()
+            if not isinstance(data, dict):
+                raise ValueError("修改必须是 JSON 对象")
+            return self.store.patch(col, did, data)
+        self.mutate(fn)
+
+    def do_DELETE(self):
+        self.mutate(lambda col, did: self.store.delete(col, did))
+
+    # ---------- files ----------
+    def static(self, rel):
+        base = os.path.realpath(STATIC)
+        p = os.path.realpath(os.path.join(base, rel))
+        if os.path.commonpath([p, base]) != base or not os.path.isfile(p):
+            return self.error(404, "没有这个文件")
+        ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                 ".css": "text/css; charset=utf-8", ".json": "application/json"}.get(os.path.splitext(p)[1], "application/octet-stream")
+        with open(p, "rb") as f:
+            data = f.read()
+        extra = {} if rel.endswith(".html") else {"Cache-Control": "max-age=86400"}
+        self.send(200, data, ctype, extra)
+
+    def pdf(self, rel):
+        p = safe_path(rel)
+        if not p.lower().endswith(".pdf") or not os.path.isfile(p):
+            return self.error(404, "PDF 不存在：%s" % rel)
+        size = os.path.getsize(p)
+        name = urllib.parse.quote(os.path.basename(p))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/pdf")
+        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Disposition", "inline; filename*=UTF-8''%s" % name)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(p, "rb") as f:
+            while True:
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+
+
+def is_loopback(host):
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="文献库 local server")
+    ap.add_argument("--import", dest="imp", metavar="FILE", help="merge documents from a JSON export")
+    ap.add_argument("--export", metavar="FILE", help="write all documents to a JSON file")
+    ap.add_argument("--add", nargs="+", metavar="ID", help="add papers from INSPIRE (arXiv number, DOI, texkey or INSPIRE link)")
+    ap.add_argument("--project", help="with --add: project id or name")
+    ap.add_argument("--depth", choices=DEPTHS, help="with --add: reading depth")
+    ap.add_argument("--json", action="store_true", help="with --add or --projects: print JSON")
+    ap.add_argument("--projects", action="store_true", help="list projects")
+    ap.add_argument("--import-board", metavar="FILE", help="merge a 科研项目台 JSON export (projects, claims, references, ...)")
+    ap.add_argument("--offline", action="store_true", help="with --import-board: do not look references up on INSPIRE")
+    args = ap.parse_args()
+
+    if DATA_MISSING:
+        log("chosen data folder %s is missing; starting read-only with an empty library" % DATA_MISSING)
+        store = Store(":memory:")
+        store.readonly = True
+    else:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        store = Store(os.path.join(DATA_DIR, "litlib.sqlite"))
+    Handler.store = store
+
+    seed = os.path.join(ROOT, "seed.json")
+    if not store.readonly and not store.count() and os.path.exists(seed):
+        with open(seed, encoding="utf-8") as f:
+            log("empty library: imported %d documents from seed.json" % store.import_docs(json.load(f)))
+
+    if DATA_MISSING and (args.add or args.imp or args.import_board):
+        sys.exit("数据文件夹 %s 现在连不上（外接硬盘或网络盘没连上？），没有写入任何内容。" % DATA_MISSING)
+    if args.export:
+        docs, _ = store.all()
+        with open(args.export, "w", encoding="utf-8") as f:
+            json.dump(docs, f, ensure_ascii=False, indent=1)
+        print("exported to", args.export)
+        return
+    if args.projects:
+        docs, _ = store.all()
+        plist = project_list(docs)
+        if args.json:
+            print(json.dumps(plist, ensure_ascii=False))
+        else:
+            for p in plist:
+                print("%-24s %s" % (p.get("id"), p.get("name")))
+        return
+    if args.add:
+        try:
+            res = add_papers(store, args.add, args.project, args.depth)
+        except ValueError as e:
+            sys.exit(str(e))
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+        else:
+            label = {"added": "已添加", "updated": "已更新", "not_found": "INSPIRE 没有找到", "unrecognized": "无法识别", "error": "出错"}
+            for r in res:
+                print("%-28s %s %s%s" % (r["input"], label[r["status"]], r.get("key", ""), ("  " + r["error"]) if r.get("error") else ""))
+        sys.exit(0 if all(r["status"] in ("added", "updated") for r in res) else 2)
+    if args.imp:
+        with open(args.imp, encoding="utf-8") as f:
+            print("imported", store.import_docs(json.load(f)), "documents")
+        return
+    if args.import_board:
+        with open(args.import_board, encoding="utf-8") as f:
+            print(json.dumps(import_board(store, json.load(f), lookup=not args.offline), ensure_ascii=False, indent=1))
+        return
+
+    if not is_loopback(HOST) and not TOKEN and env("LITLIB_ALLOW_NOAUTH") != "1":
+        sys.exit("拒绝启动：监听 %s 时必须设置 LITLIB_TOKEN（密码）。只在可信网络里可以设 LITLIB_ALLOW_NOAUTH=1。" % HOST)
+
+    os.makedirs(PDF_DIR, exist_ok=True)
+    threading.Thread(target=backup_loop, args=(store,), daemon=True).start()
+    Handler.store = store
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv.daemon_threads = True
+    log("文献库 %s  http://%s:%d   data=%s   pdfs=%s   auth=%s"
+        % (VERSION, "localhost" if is_loopback(HOST) else HOST, PORT, DATA_DIR, PDF_DIR, "on" if TOKEN else "off"))
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
