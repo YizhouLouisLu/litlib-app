@@ -607,6 +607,7 @@ a.sw:hover{color:#fff;background:rgba(255,255,255,.1)}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 <link rel="stylesheet" href="/static/feed.css">
+<link rel="stylesheet" href="/static/agent.css">
 </head>
 <body>
 <div class="shell" id="shell">
@@ -623,6 +624,7 @@ a.sw:hover{color:#fff;background:rgba(255,255,255,.1)}
 <datalist id="dl-keys"></datalist><datalist id="dl-tags"></datalist>
 <div id="dls"></div>
 <script src="/static/feed.js"></script>
+<script src="/static/agent.js"></script>
 <script>
 {
 /*P*/
@@ -1171,6 +1173,7 @@ function renderSide(){const all=[...papers.values()];const cnt=id=>all.filter(p=
 <a class="nav${on('library')}" href="#library" title="全部文献">${ic('lib')}<span class="nm">全部文献</span><span class="n">${all.length}</span></a>
 <a class="nav${on('inbox')}" href="#inbox" title="收件箱：还没归入项目的文献">${ic('inbox')}<span class="nm">收件箱</span><span class="n${nIn?' badge':''}">${nIn>99?'99+':nIn}</span></a>
 <a class="nav${on('arxiv')}" href="#arxiv" title="今日 arXiv：每天的新论文，按和你的库、项目的关系排序">${ic('rss')}<span class="nm">今日 arXiv</span>${(()=>{const n=window.LitFeed?LitFeed.badge():0;return `<span class="n${n?' badge':''}">${n>99?'99+':(n||'')}</span>`})()}</a>
+
 <a class="nav${on('manuscripts')}" href="#manuscripts" title="稿件核查">${ic('man')}<span class="nm">稿件核查</span><span class="n">${mans.size||''}</span></a>
 <a class="nav${on('conventions')}" href="#conventions" title="约定对照">${ic('conv')}<span class="nm">约定对照</span></a>
 <a class="nav r-tagit${fTags.length?' has':''}" href="#library" data-act="tagmenu" title="按标签筛选">${ic('tag')}<span class="nm">按标签筛选</span><span class="n${fTags.length?' badge':''}">${fTags.length||''}</span></a>
@@ -1425,6 +1428,7 @@ function route(){const h=decodeURIComponent(location.hash.slice(1));
  if(h.startsWith('paper-')){pendingOpen=h.slice(6);view='library';projView='';history.replaceState(null,'','#library');if(loaded&&papers.has(pendingOpen)){openId=pendingOpen;pendingOpen=null;render();scrollTo(0,0)}else render();return}
  if(h==='add'||h.startsWith('add-')){const pj=h.startsWith('add-')?h.slice(4):'';view=pj?'proj':'library';projView=pj;history.replaceState(null,'',pj?'#proj-'+pj:'#library');openId=null;render();if(loaded)addDialog();else pendingAdd=true;return}
  if(h==='settings'){view='library';projView='';history.replaceState(null,'','#library');openId=null;render();infoDlg();return}
+ if(h==='agent'||h==='agent-model'){view='library';projView='';openId=null;history.replaceState(null,'','#library');render();if(h==='agent-model')window.LitFeed?.aiDialog();else window.LitAgent?.open();return}
  if(h.startsWith('proj-')){view='proj';projView=h.slice(5)}else{view=['library','inbox','manuscripts','conventions','arxiv'].includes(h)?h:'library';projView=''}openId=null;render()}
 addEventListener('hashchange',route);
 $('#dls').innerHTML=CONV.map(([k,,o])=>`<datalist id="dl-${k}">${o.map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`).join('');

@@ -47,6 +47,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import litlib_ai as AI  # noqa: E402  optional model calls (off by default)
 import litlib_feed as FEED  # noqa: E402  daily arXiv feed (off until subscribed)
+import litlib_agent as AGENT  # noqa: E402  bounded chat and library operations
 
 VERSION = "2.0"
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -143,6 +144,7 @@ class Store:
         self.con.execute("INSERT OR IGNORE INTO state VALUES(1, 0)")
         AI.ensure_tables(self.con)
         FEED.ensure_tables(self.con)
+        AGENT.ensure_tables(self.con)
         self.con.commit()
 
     def _rev(self):
@@ -994,7 +996,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ai/log":
                 return self.json({"log": AI.recent_log()})
             if path.startswith("/api/ai/jobs/"):
-                return self.json(AI.job_view(path.rsplit("/", 1)[1]))
+                job = AI.job_view(path.rsplit("/", 1)[1])
+                if job["task"] == "library_agent" and not self.ai_trusted():
+                    return self.error(403, "只能从文献库 App 窗口查看 Agent 对话结果")
+                return self.json(job)
             return self.error(404, "没有这个地址")
         except urllib.error.URLError as e:
             return self.error(502, "外部网站连不上：%s" % getattr(e, "reason", e))
@@ -1116,6 +1121,10 @@ class Handler(BaseHTTPRequestHandler):
     def ai_post(self, op, b):
         if not self.ai_ok():
             return self.error(403, "只能从文献库应用里修改 AI 设置或调用模型")
+        if op.startswith("agent/"):
+            if not self.ai_trusted():
+                return self.error(403, "只能从文献库 App 窗口使用 Agent")
+            return self.json(AGENT.dispatch(op[len("agent/"):], b))
         if op == "settings":
             AI.update_settings(b, self.ai_trusted() or self.bearer_ok())
             return self.json(AI.public_settings())
@@ -1345,6 +1354,7 @@ def main():
 
 AI.setup(sys.modules[__name__])
 FEED.setup(sys.modules[__name__], AI)
+AGENT.setup(sys.modules[__name__], AI, FEED)
 
 if __name__ == "__main__":
     main()

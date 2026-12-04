@@ -279,26 +279,33 @@ ${briefP ? `<button class="ghost${bb ? ' busy' : ''}" data-fa="brief">${ic('ai',
     drawAi();
     if (!det) { api('/api/ai/detect').then(d => { det = d; drawDet() }).catch(() => { }) } else drawDet();
   }
+  function modelField(p, i) {
+    const presets = ((aiSet || {}).modelPresets || {})[p.type];
+    const plain = `<input data-k="model" data-i="${i}" value="${esc(p.model || '')}" placeholder="${p.type === 'openai' ? '模型名（必填）' : '模型（留空用 CLI 默认）'}" aria-label="模型">`;
+    if (!presets) return plain;
+    const known = !p._custom && presets.some(m => m.id === (p.model || ''));
+    return `<select data-model="${i}" aria-label="模型">${presets.map(m => `<option value="${esc(m.id)}"${known && (p.model || '') === m.id ? ' selected' : ''}>${esc(m.label)}</option>`).join('')}<option value="__custom"${known ? '' : ' selected'}>其他（手动填写模型名）</option></select>${known ? '' : plain}`;
+  }
   function drawAi() {
     const s = aiSet, d = draft, logOpen = document.getElementById('aiLog') && document.getElementById('aiLog').open;
     const pv = (p, i) => {
       const keyNote = p.hasKey ? `已保存在${esc(s.keyStore)}` : '还没有保存 key';
       return `<div class="ai-pv" data-i="${i}"><div class="ai-pv-h"><b>${esc(p.name)}</b><span class="ty">${esc(TYPE[p.type])}</span><span class="sp"></span><span class="ai-msg" id="pvMsg${i}"></span><button class="btn" data-ai="test" data-i="${i}">测试</button><button class="ghost" data-ai="rm" data-i="${i}" aria-label="删除">删除</button></div>
-<div class="fd-row"><input data-k="name" data-i="${i}" value="${esc(p.name)}" placeholder="名称" aria-label="名称"><input data-k="model" data-i="${i}" value="${esc(p.model || '')}" placeholder="${p.type === 'openai' ? '模型名（必填）' : '模型（留空用 CLI 默认）'}" aria-label="模型"></div>
+<div class="fd-row"><input data-k="name" data-i="${i}" value="${esc(p.name)}" placeholder="名称" aria-label="名称">${modelField(p, i)}</div>
 ${p.type === 'openai' ? `<div class="fd-row"><input data-k="baseUrl" data-i="${i}" value="${esc(p.baseUrl || '')}" placeholder="https://…/v1" aria-label="API 地址"></div>
 <div class="fd-row"><input type="password" id="key${i}" placeholder="${esc(keyNote)}" autocomplete="off" aria-label="API key"><button class="btn" style="flex:none" data-ai="key" data-i="${i}">保存 key</button>${p.hasKey ? `<button class="ghost" style="flex:none" data-ai="unkey" data-i="${i}">删除 key</button>` : ''}</div>`
           : `<div class="fd-row"><input data-k="path" data-i="${i}" value="${esc(p.path || '')}" placeholder="可执行文件路径（留空自动查找）" aria-label="可执行文件路径"${s.secretMode ? '' : ' disabled title="只能在文献库应用里设置"'}></div>
 ${p.type === 'codex' ? `<label class="fd-ck"><input type="checkbox" data-k="useUserConfig" data-i="${i}"${p.useUserConfig ? ' checked' : ''}> 使用我的 Codex 配置（config.toml，包括其中的 MCP 服务器）</label>` : ''}`}</div>`
     };
     const prov = d.providers.map(pv).join('') || '<p class="sub">还没有添加模型。</p>';
-    const tasks = s.tasksInfo.filter(t => t.name !== 'ping').map(t => {
+    const tasks = s.tasksInfo.filter(t => t.name !== 'ping' && t.name !== 'library_agent').map(t => {
       const cur = d.tasks[t.name] || {};
       return `<div class="ai-task"><div class="fd-row"><b style="flex:none">${esc(t.title)}</b><select data-task="${t.name}" aria-label="${esc(t.title)} 用的模型"><option value="">不用</option>${d.providers.map(p => `<option value="${esc(p.id)}"${cur.provider === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
 ${t.auto ? `<label class="fd-ck" style="flex:none"><input type="checkbox" data-auto="${t.name}"${cur.auto ? ' checked' : ''}> 每天更新后自动运行</label>` : ''}</div><div class="sends">发送：${esc(t.sends)}</div></div>`
     }).join('');
     L().overlay(`<div class="fd-dlg"><h3>AI 模型</h3><div class="fd-scroll">
 <label class="fd-ck"><input type="checkbox" id="aiOn"${d.enabled ? ' checked' : ''}> 启用 AI 功能（关闭时不会调用任何模型）</label>
-<div class="ai-warn">模型只给出评分、理由和速读卡；收进文献库、打标签都由你确认。CLI 在临时工作目录运行，使用各自的沙箱或默认审批设置。临时目录不是文件访问隔离。API key 存在${esc(s.keyStore)}，不进数据库，也不进备份。${s.secretMode ? '' : '<br>当前不是在文献库应用里打开，不能设置可执行文件路径。'}</div>
+<div class="ai-warn">arXiv 精排和速读卡不会替你收录或打标签。科研 Agent 的模型与权限在浮动对话框中选择。CLI 在临时工作目录运行，使用各自的沙箱或默认审批设置。临时目录不是文件访问隔离。API key 存在${esc(s.keyStore)}，不进数据库，也不进备份。${s.secretMode ? '' : '<br>当前不是在文献库应用里打开，不能设置可执行文件路径。'}</div>
 <div class="fd-f"><label>本机检测</label><div class="ai-det" id="aiDet">正在检测…</div></div>
 <div class="fd-f"><label>模型</label>${prov}<div class="fd-row" style="flex:none"><select id="aiPreset" aria-label="添加 API"><option value="">添加 OpenAI 兼容 API…</option>${PRESETS.map(([n, u], i) => `<option value="${i}">${esc(n)}</option>`).join('')}<option value="custom">自定义地址</option></select></div></div>
 <div class="fd-f"><label>任务</label>${tasks}</div>
@@ -307,6 +314,11 @@ ${t.auto ? `<label class="fd-ck" style="flex:none"><input type="checkbox" data-a
 <details id="aiLog"${logOpen ? ' open' : ''}><summary>调用记录</summary><div id="aiLogBody" class="sub">读取中…</div></details>
 </div><div class="row end"><button class="btn" data-x="close">取消</button><button class="pill-dark" id="aiSave">保存</button></div></div>`);
     const ov = document.getElementById('ov');
+    ov.querySelectorAll('select[data-model]').forEach(el => el.addEventListener('change', () => {
+      const p = d.providers[+el.dataset.model];
+      if (el.value === '__custom') { p._custom = true; drawAi(); drawDet(); const inp = ov.querySelector(`input[data-k="model"][data-i="${el.dataset.model}"]`); inp && inp.focus() }
+      else { p._custom = false; p.model = el.value }
+    }));
     ov.querySelectorAll('[data-k]').forEach(el => el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => { const p = d.providers[+el.dataset.i]; p[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value }));
     ov.querySelectorAll('[data-task]').forEach(el => el.addEventListener('change', () => { d.tasks[el.dataset.task] = Object.assign(d.tasks[el.dataset.task] || {}, { provider: el.value }) }));
     ov.querySelectorAll('[data-auto]').forEach(el => el.addEventListener('change', () => { d.tasks[el.dataset.auto] = Object.assign(d.tasks[el.dataset.auto] || {}, { auto: el.checked }) }));

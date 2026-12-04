@@ -54,6 +54,10 @@ curl -fsS "$BASE/api/feed/state" -H 'Content-Type: application/json' -H 'X-Litli
 - `accept` 先查 INSPIRE；INSPIRE 还没收录时用 arXiv 信息建临时条目（`status: provisional`），之后自动补全。不会下载 PDF。
 - 不要替用户修改订阅设置（`/api/feed/settings`）。`/api/ai/*` 只供应用自己的页面使用（需要应用启动时注入的口令，或 `LITLIB_TOKEN`）；不要读取或设置模型、key 和调用记录。
 
+## App 内的科研 Agent
+
+App 中的「文献库 Agent」是用户交互入口，不是给外部自动化的 API。不要模拟确认按钮或绕过批量预览。模型只返回结构化建议；App 验证数据并等待用户确认后写入。能由用户原句唯一确定的受支持单条指令可在本机直接写入，不经过模型。外部自动化继续使用上面列出的 HTTP 或下面的 CLI 接口。
+
 ## CLI：应用关闭时
 
 以下命令使用应用默认的数据入口；如果已在应用中迁移数据目录，CLI 会沿该入口下的 `location.json` 解析。若应用装在 `/Applications` 或别处，请修改 `SERVER`；有源码时也可指向源码目录的 `server/server.py`。**不要省略 `LITLIB_DATA`**，否则 CLI 会使用脚本旁的 `data` 目录，不一定是应用的库。

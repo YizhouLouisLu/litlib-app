@@ -174,6 +174,14 @@ def update_settings(body, trusted):
         return cur
 
 
+# Codex models selectable with a ChatGPT sign-in (OpenAI's Codex model page, December 2026). Empty = Codex's own default.
+CODEX_MODELS = [("", "默认（Codex 推荐的模型）"), ("gpt-6.2-astra", "GPT-6.2 Astra · 最强，适合复杂任务"),
+                ("gpt-6.2-sol", "GPT-6.2 Sol · 日常主力，比 Astra 省额度"), ("gpt-6-astra", "GPT-6 Astra"),
+                ("gpt-6.1-sol", "GPT-6.1 Sol · 接近 Astra，更省"), ("gpt-6.1-terra", "GPT-6.1 Terra · 快"),
+                ("gpt-6-luna", "GPT-6 Luna · 最省、最快，适合摘要和抽取")]
+MODEL_RE = re.compile(r"[A-Za-z0-9._:/@+-]{1,120}")
+
+
 def public_settings():
     st = load_settings()
     for p in st["providers"]:
@@ -183,6 +191,7 @@ def public_settings():
     st["keyStore"] = key_store_name()
     st["usedToday"] = used_today()
     st["secretMode"] = bool(S.env("LITLIB_UI_SECRET"))
+    st["modelPresets"] = {"codex": [{"id": m, "label": l} for m, l in CODEX_MODELS]}
     return st
 
 
@@ -699,9 +708,9 @@ def cache_put(k, v):
 
 
 # ---------- tasks and jobs ----------
-def register_task(name, title, sends, build, apply=None, timeout=240, auto=False):
+def register_task(name, title, sends, build, apply=None, timeout=240, auto=False, cache=True):
     """build(payload, settings) -> (prompt, schema, meta); apply(payload, result, meta) -> value shown to the page."""
-    TASKS[name] = {"title": title, "sends": sends, "build": build, "apply": apply, "timeout": timeout, "auto": auto}
+    TASKS[name] = {"title": title, "sends": sends, "build": build, "apply": apply, "timeout": timeout, "auto": auto, "cache": cache}
 
 
 register_task("ping", "连接测试", "一句固定的测试文字",
@@ -716,7 +725,8 @@ _q = queue.Queue()
 _worker = {"t": None}
 
 
-def submit(task, payload=None, provider_id=None, origin="page"):
+def submit(task, payload=None, provider_id=None, origin="page", model=None):
+    """model overrides the provider's configured model for this one job (e.g. a Codex model picked in the Agent)."""
     st = load_settings()
     if task not in TASKS:
         raise ValueError("没有这个任务：%s" % task)
@@ -727,12 +737,14 @@ def submit(task, payload=None, provider_id=None, origin="page"):
         raise ValueError("还没有给“%s”选模型" % TASKS[task]["title"])
     p = provider(st, pid)
     jid = uuid.uuid4().hex[:12]
+    if model and not MODEL_RE.fullmatch(str(model)):
+        raise ValueError("模型名里有不允许的字符")
     job = {"id": jid, "task": task, "provider": p["id"], "providerName": p["name"], "status": "queued", "created": time.time(),
-           "origin": origin, "payload": payload or {}}
+           "origin": origin, "payload": payload or {}, "model": model or ""}
     with _jobs_lock:
         # same task + same input already waiting or running: reuse it
         for j in JOBS.values():
-            if j["task"] == task and j["provider"] == p["id"] and j["payload"] == job["payload"] and j["status"] in ("queued", "running"):
+            if j["task"] == task and j["provider"] == p["id"] and j.get("model") == job["model"] and j["payload"] == job["payload"] and j["status"] in ("queued", "running"):
                 return j["id"]
         JOBS[jid] = job
         for k in [k for k, j in JOBS.items() if time.time() - j["created"] > 6 * 3600]:
@@ -785,12 +797,14 @@ def _work():
 def run_job(j):
     st = load_settings()
     t, p = TASKS[j["task"]], provider(st, j["provider"])
+    if j.get("model"):
+        p = dict(p, model=j["model"])
     prompt, schema, meta = t["build"](j["payload"], st)
     full = SYSTEM + "\n\n" + prompt if p["type"] != "openai" else prompt
     j["bytes"] = len(full.encode("utf-8"))
     ck = hashlib.sha256(json.dumps([j["task"], p["id"], p["type"], p.get("model", ""), p.get("baseUrl", ""), p.get("path", ""), full, schema],
                                    ensure_ascii=False).encode()).hexdigest()
-    res = cache_get(ck) if j["task"] != "ping" else None
+    res = cache_get(ck) if j["task"] != "ping" and t["cache"] else None
     if res is not None:
         j["cached"] = True
         add_log(task=j["task"], provider=p["id"], model=p.get("model"), bytes=0, ms=0, status="ok", cached=True)
@@ -811,7 +825,8 @@ def run_job(j):
             add_log(task=j["task"], provider=p["id"], model=p.get("model"), bytes=j["bytes"], ms=int((time.time() - t0) * 1000), status="error", note=str(e))
             raise
         add_log(task=j["task"], provider=p["id"], model=p.get("model"), bytes=j["bytes"], ms=int((time.time() - t0) * 1000), status="ok")
-        cache_put(ck, res)
+        if t["cache"]:
+            cache_put(ck, res)
     return t["apply"](j["payload"], res, meta) if t.get("apply") else res
 
 

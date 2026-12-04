@@ -1216,6 +1216,7 @@ li.done .mb-ck .ic, .mb-ck[aria-pressed="true"] .ic { opacity: 1; }
 .wk-col { min-width: 158px; }
 .wk-col.empty { min-width: 70px; }
 </style>
+<link rel="stylesheet" href="/static/agent.css">
 </head>
 <body>
 <div class="shell" id="shell">
@@ -3317,6 +3318,7 @@ fetch('/static/data/equations.json').then(r => r.ok ? r.json() : Promise.reject(
 addEventListener('keydown',e=>{if(e.key!=='Backspace'||e.metaKey||e.ctrlKey||e.altKey)return;const t=e.target,ty=t&&t.tagName==='INPUT'?(t.type||'text'):'';
  const editable=t&&(t.isContentEditable||(t.tagName==='TEXTAREA'&&!t.readOnly)||(t.tagName==='INPUT'&&!t.readOnly&&!/^(checkbox|radio|button|submit|reset|range|color|file|image)$/.test(ty)));
  if(!editable)e.preventDefault()},true);</script>
+<script src="/static/agent.js"></script>
 </body>
 </html>
 

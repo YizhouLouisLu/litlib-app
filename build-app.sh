@@ -33,8 +33,8 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 RES="$APP/Contents/Resources/server"
 mkdir -p "$RES/static/data" "$RES/static/mathjax"
-cp server/server.py server/litlib_ai.py server/litlib_feed.py "$RES/"
-cp server/static/board.html server/static/index.html server/static/feed.js server/static/feed.css "$RES/static/"
+cp server/server.py server/litlib_ai.py server/litlib_feed.py server/litlib_agent.py "$RES/"
+cp server/static/board.html server/static/index.html server/static/feed.js server/static/feed.css server/static/agent.js server/static/agent.css "$RES/static/"
 cp server/static/mathjax/LICENSE server/static/mathjax/tex-svg-full.js "$RES/static/mathjax/"
 printf '[]\n' > "$RES/static/data/equations.json"
 
