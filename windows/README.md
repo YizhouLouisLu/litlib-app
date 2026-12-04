@@ -4,7 +4,7 @@
 
 1. 打开 [GitHub Releases](https://github.com/YizhouLouisLu/litlib-app/releases/latest)，在 **Assets** 下载 `litlib-*-windows-x64.zip`，不要选 `Source code` 或 macOS 安装包。
 2. 右键 ZIP，选「全部解压缩」，进入解压后的 `LitLib` 文件夹，双击 **`LitLib.exe`**。请保留整个文件夹，不能只复制 EXE；`backend` 和旁边的 DLL 都是程序的一部分。
-3. 便携版自带 Python 和 .NET，不需要另外安装。若提示缺少 **Microsoft Edge WebView2 Runtime**，请从 [Microsoft 下载 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download)。Windows 版程序目前未签名；请只从本仓库的 Release 下载，可用 PowerShell 的 `Get-FileHash -Algorithm SHA256 .\litlib-1.3.0-windows-x64.zip` 核对发布页的 SHA-256。
+3. 便携版自带 Python 和 .NET，不需要另外安装。若提示缺少 **Microsoft Edge WebView2 Runtime**，请从 [Microsoft 下载 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download)。Windows 程序目前未签名；请只从本仓库的 Release 下载。可在下载目录运行 PowerShell 的 `Get-FileHash -Algorithm SHA256 .\litlib-*-windows-x64.zip`，并按文件名核对发布页的 SHA-256。
 
 本包面向 Windows 11 x64；启动、备份导入、PDF 窗口、更新查询和退出已在 GitHub Actions 的 Windows Server 2025 x64 环境测试。未在个人 Windows 11 设备上实机验证，也未提供 ARM64 原生包。
 
