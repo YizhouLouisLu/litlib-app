@@ -4,7 +4,7 @@
 
 ## 安装与启动
 
-**从 Release 下载（Apple Silicon）**：在 [v1.1 Release](../../releases/tag/v1.1) 下载 `litlib-1.1-macos-arm64.zip`，解压后将「文献库.app」移入 `~/Applications`，然后打开。发布包使用 ad-hoc 签名，未经过 Apple 公证；如果 macOS 阻止打开，建议在本机从源码构建。应用运行需要 `/usr/bin/python3`（Python 3.8 或以上）；可通过 Xcode 命令行工具安装。
+**从 Release 下载（Apple Silicon）**：在 [v1.1.1 Release](../../releases/tag/v1.1.1) 下载 `litlib-1.1.1-macos-arm64.zip`，解压后将「文献库.app」移入 `~/Applications`，然后打开。发布包使用 ad-hoc 签名，未经过 Apple 公证；如果 macOS 阻止打开，建议在本机从源码构建。应用运行需要 `/usr/bin/python3`（Python 3.8 或以上）；可通过 Xcode 命令行工具安装。
 
 **从源码构建**：如尚未安装命令行工具，先运行 `xcode-select --install`。然后执行：
 
@@ -51,3 +51,5 @@ curl -fsS --max-time 35 http://127.0.0.1:8787/api/add \
 ```
 
 测试使用隔离的临时库与随机回环端口，不访问 INSPIRE/arXiv，也不接触已有文献库。内置 MathJax 的许可证见 [server/static/mathjax/LICENSE](server/static/mathjax/LICENSE)。
+
+在 macOS 上可运行 `LITLIB_TEST_WEBKIT=1 /usr/bin/python3 tests/smoke.py`，额外用 WebKit 检查空库启动时不弹出导入对话框，以及手动导入入口仍能打开。

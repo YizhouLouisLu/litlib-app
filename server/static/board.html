@@ -384,7 +384,7 @@ try { const t = localStorage.getItem('litlib.theme'); if (t) document.documentEl
   };
   window.claude = { use: name => name === 'db' ? Promise.resolve(db) : Promise.reject(Object.assign(new Error('本地版没有这个能力'), { code: 'not_declared' })) };
 
-  /* first-run import of the claude.ai 项目台 export */
+  /* Optional import of the claude.ai 项目台 export, opened from the menu. */
   window.openBoardImport = function () {
     let ov = document.getElementById('impov');
     if (!ov) { ov = document.createElement('div'); ov.id = 'impov'; document.body.append(ov); }
@@ -3296,7 +3296,6 @@ fetch('/static/data/equations.json').then(r => r.ok ? r.json() : Promise.reject(
       if (!snap.metadata.fromCache) done.add(col);
       if (done.size === COLS.length && !confirmed) { confirmed = true; clearTimeout(timer); }
       if (confirmed) setSync('ok', canWrite ? '已同步' : '已同步 · 只读');
-      if (confirmed && !S.projects.length && !window.__impShown) { window.__impShown = true; setTimeout(() => window.openBoardImport && openBoardImport(), 300); }
       renderSoon();
     }, err => { clearTimeout(timer); setSync('err', err && err.code === 'revoked' ? '访问已失效' : '读取失败，刷新页面再试'); renderSoon(); });
   });

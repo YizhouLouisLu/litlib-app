@@ -50,6 +50,9 @@ def test(script):
                 assert json.loads(request("/static/data/equations.json")) == []
                 assert len(request("/static/mathjax/tex-svg-full.js")) > 100_000
                 assert json.loads(request("/api/info"))["counts"] == {}
+                if os.environ.get("LITLIB_TEST_WEBKIT") == "1":
+                    check = Path(__file__).with_name("startup.swift")
+                    subprocess.run(["xcrun", "swift", str(check), base], check=True, timeout=45)
                 assert (data / "litlib.sqlite").is_file()
                 item = {"title": "Synthetic smoke-test paper"}
                 path = "/api/doc/papers/smoke"
