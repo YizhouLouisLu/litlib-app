@@ -3313,6 +3313,10 @@ fetch('/static/data/equations.json').then(r => r.ok ? r.json() : Promise.reject(
 })();
 })();
 </script>
+<script>/* Backspace never goes back a page: WKWebView would otherwise navigate back when it is pressed outside a text field */
+addEventListener('keydown',e=>{if(e.key!=='Backspace'||e.metaKey||e.ctrlKey||e.altKey)return;const t=e.target,ty=t&&t.tagName==='INPUT'?(t.type||'text'):'';
+ const editable=t&&(t.isContentEditable||(t.tagName==='TEXTAREA'&&!t.readOnly)||(t.tagName==='INPUT'&&!t.readOnly&&!/^(checkbox|radio|button|submit|reset|range|color|file|image)$/.test(ty)));
+ if(!editable)e.preventDefault()},true);</script>
 </body>
 </html>
 

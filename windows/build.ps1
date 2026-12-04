@@ -11,13 +11,13 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 try {
     $static = Join-Path $stage 'static'
     New-Item -ItemType Directory -Force $static, (Join-Path $static 'data'), (Join-Path $static 'mathjax') | Out-Null
-    Copy-Item server/static/board.html, server/static/index.html $static
+    Copy-Item server/static/board.html, server/static/index.html, server/static/feed.js, server/static/feed.css $static
     Copy-Item server/static/mathjax/LICENSE, server/static/mathjax/tex-svg-full.js (Join-Path $static 'mathjax')
     [IO.File]::WriteAllText((Join-Path $static 'data/equations.json'), "[]`n")
     python -m venv (Join-Path $stage 'venv')
     $py = Join-Path $stage 'venv/Scripts/python.exe'
     & $py -m pip install --disable-pip-version-check 'pyinstaller==6.22.3'
-    & $py -m PyInstaller --noconfirm --clean --onedir --console --name litlib-server --distpath (Join-Path $stage 'pyout') --workpath (Join-Path $stage 'work') --specpath $stage --add-data "${static}:static" server/server.py
+    & $py -m PyInstaller --noconfirm --clean --onedir --console --name litlib-server --distpath (Join-Path $stage 'pyout') --workpath (Join-Path $stage 'work') --specpath $stage --add-data "${static}:static" --hidden-import litlib_ai --hidden-import litlib_feed --paths server server/server.py
     $bundle = Join-Path $stage 'LitLib'
     dotnet publish windows/LitLib.csproj --configuration Release --self-contained true -r win-x64 -o $bundle
     Move-Item (Join-Path $stage 'pyout/litlib-server') (Join-Path $bundle 'backend')

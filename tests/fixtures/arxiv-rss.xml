@@ -1,0 +1,55 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<rss xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" version="2.0">
+  <channel>
+    <title>gr-qc, astro-ph.CO updates on arXiv.org</title>
+    <link>http://rss.arxiv.org/rss/gr-qc+astro-ph.CO</link>
+    <description>Synthetic fixture in the arXiv RSS format.</description>
+    <lastBuildDate>Fri, 04 Dec 2026 06:12:53 +0000</lastBuildDate>
+    <pubDate>Fri, 04 Dec 2026 00:00:00 -0500</pubDate>
+    <item>
+      <title>Gauge dependence of scalar-induced gravitational waves at null infinity</title>
+      <link>https://arxiv.org/abs/2612.90001</link>
+      <description>arXiv:2612.90001v1 Announce Type: new
+Abstract: We study scalar-induced gravitational waves (SIGWs) sourced at second order and their energy density $\Omega_{\rm GW}$ at null infinity, using the covariant phase space.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2612.90001v1</guid>
+      <category>gr-qc</category>
+      <category>astro-ph.CO</category>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>new</arxiv:announce_type>
+      <dc:creator>Alice Example, Robert M. Wald</dc:creator>
+    </item>
+    <item>
+      <title>Galaxy cluster counts from a synthetic survey</title>
+      <link>https://arxiv.org/abs/2612.90002</link>
+      <description>arXiv:2612.90002v1 Announce Type: cross
+Abstract: We count galaxy clusters in a synthetic survey and compare with a halo model.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2612.90002v1</guid>
+      <category>astro-ph.CO</category>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>cross</arxiv:announce_type>
+      <dc:creator>Carol Sample</dc:creator>
+    </item>
+    <item>
+      <title>A library paper, revised</title>
+      <link>https://arxiv.org/abs/2601.00001</link>
+      <description>arXiv:2601.00001v3 Announce Type: replace
+Abstract: Revised version of a paper that the test library already holds.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2601.00001v3</guid>
+      <category>gr-qc</category>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>replace</arxiv:announce_type>
+      <dc:creator>Dan Author</dc:creator>
+    </item>
+    <item>
+      <title>Unrelated replacement</title>
+      <link>https://arxiv.org/abs/2601.00002</link>
+      <description>arXiv:2601.00002v2 Announce Type: replace
+Abstract: Not in the library; dropped unless all replacements are wanted.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2601.00002v2</guid>
+      <category>gr-qc</category>
+      <pubDate>Fri, 04 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>replace</arxiv:announce_type>
+      <dc:creator>Eve Other</dc:creator>
+    </item>
+  </channel>
+</rss>

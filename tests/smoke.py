@@ -51,6 +51,10 @@ def test(script):
                 assert b"<html" in request("/library").lower()
                 assert json.loads(request("/static/data/equations.json")) == []
                 assert len(request("/static/mathjax/tex-svg-full.js")) > 100_000
+                assert b"LitFeed" in request("/static/feed.js") and b".fc{" in request("/static/feed.css")
+                rev = json.loads(request("/api/rev"))
+                assert rev["feedRev"] == 0 and rev["feedBadge"] == 0, rev
+                assert json.loads(request("/api/feed"))["items"] == []
                 assert json.loads(request("/api/info"))["counts"] == {}
                 if test_webkit:
                     subprocess.run(["xcrun", "swift", str(check), base], check=True, timeout=45)
@@ -70,7 +74,7 @@ def test(script):
                         })
                     for args in ([], ["narrow"]):
                         subprocess.run(["xcrun", "swift", str(check), base, "scrollbar", *args], check=True, timeout=45)
-                print("PASS: board, library, MathJax, empty DB/equations, CRUD, export")
+                print("PASS: board, library, MathJax, feed assets, empty DB/equations, CRUD, export")
             finally:
                 if proc.poll() is None:
                     proc.terminate()

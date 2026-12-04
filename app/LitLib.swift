@@ -24,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private var reportUpdateResult = false
     private var pendingUpdate: GitHubUpdateChecker.Release?
     private var automaticUpdateMenuItem: NSMenuItem?
+    /// Per-launch secret: only this window's pages may change AI settings or run model calls (server checks X-Litlib-AI).
+    let uiSecret = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "")
 
     var supportDir: URL {
         let u = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("litlib", isDirectory: true)
@@ -109,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         env["LITLIB_HOST"] = "127.0.0.1"
         env["LITLIB_PORT"] = String(PORT)
         env["PYTHONUNBUFFERED"] = "1"
+        env["LITLIB_UI_SECRET"] = uiSecret
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         p.environment = env
         if !fm.fileExists(atPath: logURL.path) { fm.createFile(atPath: logURL.path, contents: nil) }
@@ -131,6 +134,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             return
         }
         server = p
+        // Only send the UI credential to pages from a backend launched by this app.
+        let scripts = web.configuration.userContentController
+        scripts.removeAllUserScripts()
+        let secretJS = "if(location.origin===\"http://127.0.0.1:\(PORT)\")window.LITLIB_AI_SECRET=\"\(uiSecret)\";"
+        scripts.addUserScript(WKUserScript(source: secretJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         waitForServer(tries: 60)
     }
 
@@ -150,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func stopServer() {
+        web?.configuration.userContentController.removeAllUserScripts()
         guard let s = server else { return }
         stopping = true
         if s.isRunning { s.terminate(); s.waitUntilExit() }

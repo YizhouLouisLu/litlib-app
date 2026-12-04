@@ -12,6 +12,7 @@ Configuration (environment variables):
   LITLIB_PORT          port                                     default: 8787
   LITLIB_TOKEN         password; required when LITLIB_HOST is not a loopback address
   LITLIB_BACKUP_KEEP   number of daily database backups kept    default: 14
+  LITLIB_UI_SECRET     set by the app shell; model calls (/api/ai/*) then need it in the X-Litlib-AI header
 
 Command line:
   python3 server.py                     run the server
@@ -43,6 +44,10 @@ import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import litlib_ai as AI  # noqa: E402  optional model calls (off by default)
+import litlib_feed as FEED  # noqa: E402  daily arXiv feed (off until subscribed)
+
 VERSION = "2.0"
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(ROOT, "static")
@@ -59,6 +64,7 @@ HOST = env("LITLIB_HOST", "127.0.0.1")
 PORT = int(env("LITLIB_PORT", "8787"))
 TOKEN = env("LITLIB_TOKEN", "")
 BACKUP_KEEP = int(env("LITLIB_BACKUP_KEEP", "14"))
+UI_SECRET = env("LITLIB_UI_SECRET", "")
 COLS = ("papers", "manuscripts", "meta", "projects", "claims", "subs", "equations", "conventions")
 
 # ---------- user-chosen folders ----------
@@ -135,6 +141,8 @@ class Store:
             " updated REAL NOT NULL, PRIMARY KEY(col, id))")
         self.con.execute("CREATE TABLE IF NOT EXISTS state(k INTEGER PRIMARY KEY CHECK(k = 1), rev INTEGER NOT NULL)")
         self.con.execute("INSERT OR IGNORE INTO state VALUES(1, 0)")
+        AI.ensure_tables(self.con)
+        FEED.ensure_tables(self.con)
         self.con.commit()
 
     def _rev(self):
@@ -945,7 +953,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/rev":
                 if DATA_MISSING:
                     reconnect_data()
-                return self.json({"rev": self.store.rev(), "warn": DATA_MISSING and ("数据文件夹 %s 连不上，现在显示的是空库，改动不会保存。" % DATA_MISSING)})
+                return self.json({"rev": self.store.rev(), "warn": DATA_MISSING and ("数据文件夹 %s 连不上，现在显示的是空库，改动不会保存。" % DATA_MISSING),
+                                  "feedRev": FEED.feed_rev(), "feedBadge": FEED.badge()})
             if path == "/api/fs/places":
                 return self.json({"places": fs_places()})
             if path == "/api/fs/list":
@@ -970,9 +979,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"files": find_pdfs(terms)})
             if path.startswith("/pdf/"):
                 return self.pdf(urllib.parse.unquote(path[len("/pdf/"):]))
+            if path == "/api/feed":
+                return self.json(FEED.listing((qs.get("day") or [""])[0], (qs.get("state") or ["open"])[0]))
+            if path == "/api/feed/settings":
+                return self.json({"settings": FEED.settings(), "status": FEED.status()})
+            if path == "/api/feed/authors":
+                return self.json({"authors": FEED.author_suggestions()})
+            if path.startswith("/api/ai/") and not self.ai_ok():
+                return self.error(403, "只能从文献库应用里访问 AI 设置和调用记录")
+            if path == "/api/ai/settings":
+                return self.json(AI.public_settings())
+            if path == "/api/ai/detect":
+                return self.json(AI.detect(bool((qs.get("refresh") or [""])[0])))
+            if path == "/api/ai/log":
+                return self.json({"log": AI.recent_log()})
+            if path.startswith("/api/ai/jobs/"):
+                return self.json(AI.job_view(path.rsplit("/", 1)[1]))
             return self.error(404, "没有这个地址")
         except urllib.error.URLError as e:
             return self.error(502, "外部网站连不上：%s" % getattr(e, "reason", e))
+        except KeyError:
+            return self.error(404, "没有找到")
         except PermissionError as e:
             return self.error(403, str(e))
         except Exception as e:
@@ -1022,7 +1049,15 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.body() or {}
                 rel, created = arxiv_pdf(str(body.get("eprint", "")), str(body.get("key", "")))
                 return self.json({"path": rel, "created": created})
+            if path.startswith("/api/feed/"):
+                return self.feed_post(path[len("/api/feed/"):], self.body() or {})
+            if path.startswith("/api/ai/"):
+                return self.ai_post(path[len("/api/ai/"):], self.body() or {})
             return self.error(404, "没有这个地址")
+        except KeyError:
+            return self.error(404, "没有找到")
+        except PermissionError as e:
+            return self.error(403, str(e))
         except ValueError as e:
             return self.error(400, str(e))
         except urllib.error.HTTPError as e:
@@ -1032,6 +1067,72 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             log("POST %s failed: %r" % (path, e))
             return self.error(500, str(e))
+
+    # ---------- daily arXiv and model calls ----------
+    def ai_trusted(self):
+        """The app's own page: it alone knows the per-launch secret that the shell injected."""
+        return bool(UI_SECRET) and hmac.compare_digest((self.headers.get("X-Litlib-AI") or "").encode(), UI_SECRET.encode())
+
+    def ai_ok(self):
+        if self.ai_trusted() or self.bearer_ok():
+            return True
+        if UI_SECRET or not is_loopback(HOST) or not self.csrf_ok():
+            return False
+        # Standalone browser mode is only for the literal loopback origin.
+        host = self.headers.get("Host", "").lower()
+        port = self.server.server_address[1]
+        origins = {f"http://{name}:{port}" for name in ("127.0.0.1", "localhost", "[::1]")}
+        if port == 80:
+            origins.update({"http://127.0.0.1", "http://localhost", "http://[::1]"})
+        origin = self.headers.get("Origin")
+        return f"http://{host}" in origins and (origin is None or origin == f"http://{host}")
+
+    def feed_post(self, op, b):
+        if op == "settings":
+            was = FEED.settings()["enabled"]
+            cur = FEED.save_settings(b)
+            if cur["enabled"] and (not was or b.get("cats")):
+                FEED.refresh_async(force=True)
+            return self.json({"settings": cur, "status": FEED.status()})
+        if op == "refresh":
+            if not FEED.settings()["enabled"]:
+                raise ValueError("还没有订阅")
+            FEED.refresh_async(force=True)
+            time.sleep(0.2)
+            return self.json(FEED.status())
+        if op == "state":
+            return self.json(FEED.set_state(str(b.get("id", "")), str(b.get("state", ""))))
+        if op == "seen":
+            return self.json(FEED.mark_seen(str(b.get("day", ""))))
+        if op == "accept":
+            return self.json(FEED.accept(str(b.get("id", "")), b.get("project") or None, b.get("tags") or [], b.get("depth") or None))
+        if op in ("ai-rank", "ai-brief"):
+            if not self.ai_ok():
+                return self.error(403, "只能从文献库应用里调用模型")
+            jid = FEED.submit_rank(str(b.get("day", "")), b.get("provider")) if op == "ai-rank" else FEED.submit_brief(str(b.get("id", "")), b.get("provider"))
+            return self.json({"job": jid})
+        return self.error(404, "没有这个地址")
+
+    def ai_post(self, op, b):
+        if not self.ai_ok():
+            return self.error(403, "只能从文献库应用里修改 AI 设置或调用模型")
+        if op == "settings":
+            AI.update_settings(b, self.ai_trusted() or self.bearer_ok())
+            return self.json(AI.public_settings())
+        if op == "key":
+            pid = str(b.get("provider", ""))
+            AI.provider(AI.load_settings(), pid)
+            if b.get("key"):
+                AI.key_set(pid, b["key"])
+            else:
+                AI.key_del(pid)
+            return self.json(AI.public_settings())
+        if op == "test":
+            return self.json({"job": AI.submit("ping", {"t": time.time()}, str(b.get("provider", "")), origin="test")})
+        m = re.match(r"^jobs/([0-9a-f]{12})/cancel$", op)
+        if m:
+            return self.json(AI.cancel(m.group(1)))
+        return self.error(404, "没有这个地址")
 
     def doc_route(self):
         parts = urllib.parse.urlsplit(self.path).path.split("/")
@@ -1089,7 +1190,8 @@ class Handler(BaseHTTPRequestHandler):
                  ".css": "text/css; charset=utf-8", ".json": "application/json"}.get(os.path.splitext(p)[1], "application/octet-stream")
         with open(p, "rb") as f:
             data = f.read()
-        extra = {} if rel.endswith(".html") else {"Cache-Control": "max-age=86400"}
+        # MathJax never changes between releases; the page's own scripts must not outlive an app update
+        extra = {"Cache-Control": "max-age=86400"} if rel.startswith("mathjax/") else {}
         self.send(200, data, ctype, extra)
 
     def pdf(self, rel):
@@ -1218,6 +1320,7 @@ def main():
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     threading.Thread(target=backup_loop, args=(store,), daemon=True).start()
+    threading.Thread(target=FEED.scheduler, daemon=True, name="litlib-feed-scheduler").start()
     ready_path, stop_path = env("LITLIB_READY_FILE"), env("LITLIB_STOP_FILE")
     parent_pid = int(env("LITLIB_PARENT_PID", "0"))
     log("文献库 %s  http://%s:%d   data=%s   pdfs=%s   auth=%s"
@@ -1239,6 +1342,9 @@ def main():
         if current is not None:
             current.close()
 
+
+AI.setup(sys.modules[__name__])
+FEED.setup(sys.modules[__name__], AI)
 
 if __name__ == "__main__":
     main()

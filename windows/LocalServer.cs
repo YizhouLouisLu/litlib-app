@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace LitLib;
@@ -12,6 +13,8 @@ internal sealed class LocalServer(string home, int port) : IDisposable
     private Process? process;
     private StreamWriter? log;
     public Uri? BaseUrl { get; private set; }
+    /// Per-launch secret: only this app's pages may change AI settings or run model calls (server checks X-Litlib-AI).
+    public string UiSecret { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     public int ProcessId => process?.Id ?? 0;
     public string LogPath => Path.Combine(home, "litlib.log");
     public static string Executable => Path.Combine(AppContext.BaseDirectory, "backend", "litlib-server.exe");
@@ -40,6 +43,7 @@ internal sealed class LocalServer(string home, int port) : IDisposable
         start.Environment["LITLIB_READY_FILE"] = ready;
         start.Environment["LITLIB_STOP_FILE"] = Path.Combine(runtime, "stop");
         start.Environment["LITLIB_PARENT_PID"] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        start.Environment["LITLIB_UI_SECRET"] = UiSecret;
         process = new Process { StartInfo = start };
         process.ErrorDataReceived += (_, e) => WriteLog(e.Data);
         process.OutputDataReceived += (_, e) => WriteLog(e.Data);

@@ -142,6 +142,10 @@ internal sealed class MainWindow : Form
     {
         await web.EnsureCoreWebView2Async(environment);
         web.CoreWebView2.Settings.AreHostObjectsAllowed = false;
+        if (web == view && server.BaseUrl is Uri root)
+            await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+                "if(window.top===window&&location.origin===" + JsonSerializer.Serialize(root.GetLeftPart(UriPartial.Authority)) +
+                ")window.LITLIB_AI_SECRET=" + JsonSerializer.Serialize(server.UiSecret) + ";");
         web.CoreWebView2.NavigationStarting += (_, e) =>
         {
             if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) && IsLocal(uri)) return;
@@ -205,6 +209,22 @@ internal sealed class MainWindow : Form
         await Loaded(view, new Uri(root, "library"));
         var library = JsonSerializer.Deserialize<string>(await view.ExecuteScriptAsync("document.title"));
         if (library?.Contains("文献库") != true) throw new InvalidDataException("library not loaded in WebView2");
+        using (var noSecret = new HttpRequestMessage(HttpMethod.Get, new Uri(root, "api/ai/settings")))
+        {
+            noSecret.Headers.Add("X-Litlib", "1");
+            using var response = await local.SendAsync(noSecret);
+            if (response.StatusCode != System.Net.HttpStatusCode.Forbidden) throw new InvalidDataException("AI settings leaked outside the app");
+        }
+        var ai = JsonSerializer.Deserialize<string>(await view.ExecuteScriptAsync("typeof window.LITLIB_AI_SECRET"));
+        if (ai != "string") throw new InvalidDataException("WebView2 did not receive its AI credential");
+        using (var appOnly = new HttpRequestMessage(HttpMethod.Get, new Uri(root, "api/ai/settings")))
+        {
+            appOnly.Headers.Add("X-Litlib", "1");
+            appOnly.Headers.Add("X-Litlib-AI", server.UiSecret);
+            using var response = await local.SendAsync(appOnly);
+            response.EnsureSuccessStatusCode();
+        }
+        using (var feed = await local.GetAsync(new Uri(root, "static/feed.js"))) feed.EnsureSuccessStatusCode();
         var data = await local.GetStringAsync(new Uri(root, "api/all"));
         if (!data.Contains("Portable UI fixture")) throw new InvalidDataException("import not visible");
         var pdfUri = new Uri(root, "pdf/" + Uri.EscapeDataString("示例.pdf"));
@@ -213,7 +233,7 @@ internal sealed class MainWindow : Form
         using (var pdfWindow = await OpenPdf(pdfUri, test: true)) pdfWindow.Close();
         var stable = await Updates.Latest();
         if (stable is null) throw new InvalidDataException("release lookup failed");
-        File.WriteAllText(Path.Combine(home, "smoke-result.txt"), $"PASS: WebView2 board and library, restored record, PDF window and GitHub {stable.Value.Version}; backend PID {server.ProcessId}");
+        File.WriteAllText(Path.Combine(home, "smoke-result.txt"), $"PASS: WebView2 pages, feed and protected AI settings, restored record, PDF window and GitHub {stable.Value.Version}; backend PID {server.ProcessId}");
     }
 
     private async Task ImportFile(string file)
