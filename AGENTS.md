@@ -54,6 +54,15 @@ export LITLIB_DATA="$HOME/Library/Application Support/litlib"
 
 `--projects --json` 返回项目清单；`--add … --json` 返回逐条结果的数组（不是 HTTP 的 `results` 对象）。批量时只要有一项不是 `added` 或 `updated`，命令退出码为 `2`，成功的条目仍可能已经写入。
 
+## Windows 便携版
+
+Windows 同样监听 `http://127.0.0.1:8787`，上面的 HTTP 示例可用（PowerShell 请调用 `curl.exe`，也可用 `Invoke-RestMethod`）。关闭应用后，在解压目录使用包内 CLI；不要省略 `LITLIB_DATA`。
+
+```powershell
+$env:LITLIB_DATA = Join-Path $env:LOCALAPPDATA 'LitLib'
+.\backend\litlib-server.exe --projects --json
+```
+
 ## 给 AI 的示例任务
 
 > 在这台 Mac 的 LitLib 中添加 arXiv:1602.03837。不指定项目，不下载 PDF，不更改阅读深度。先检查本地服务是否在线，然后调用 `/api/add`，只报告实际返回的题名与写入结果。

@@ -1,8 +1,10 @@
 # 文献库 · LitLib
 
-一个在本机运行的科研项目台和论文文献管理器。用项目台跟踪项目、结论、投稿和约定；用文献页从 INSPIRE-HEP 导入书目信息、整理条目和打开本地 PDF。macOS 应用用 Swift / WebKit 显示界面，Python 本地服务用 SQLite 保存数据。
+一个在本机运行的科研项目台和论文文献管理器。用项目台跟踪项目、结论、投稿和约定；用文献页从 INSPIRE-HEP 导入书目信息、整理条目和打开本地 PDF。macOS 使用 Swift / WebKit，Windows 使用 WebView2；两者共用 Python 后端和 SQLite 数据层。
 
 ## 安装与启动
+
+**Windows 11 x64**：从 [最新 Release](../../releases/latest) 下载 `-windows-x64.zip`，解压整个文件夹后双击 `LitLib.exe`。不需另外安装 Python 或 .NET；如缺少 WebView2 Runtime，需先安装。详见 [Windows 版使用说明](windows/README.md)。下方其余安装步骤适用于 macOS。
 
 **从 Release 下载（Apple Silicon）**：在 [最新 Release](../../releases/latest) 下载名称以 `-macos-arm64.zip` 结尾的安装包，解压后将「文献库.app」移入 `~/Applications`，然后打开。发布包使用 ad-hoc 签名，未经过 Apple 公证；如果 macOS 阻止打开，建议在本机从源码构建。应用运行需要 `/usr/bin/python3`（Python 3.8 或以上）；可通过 Xcode 命令行工具安装。
 

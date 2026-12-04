@@ -1,0 +1,55 @@
+name: Windows x64 build and smoke tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, windows-port]
+    paths: ['windows/**', 'server/**', 'tests/portable.py', 'tests/windows_smoke.py', '.github/workflows/windows.yml']
+  pull_request:
+    paths: ['windows/**', 'server/**', 'tests/portable.py', 'tests/windows_smoke.py', '.github/workflows/windows.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and smoke-test packaged backend
+        shell: pwsh
+        run: ./windows/build.ps1
+      - name: Install Microsoft WebView2 Runtime on the test runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
+          $signature = Get-AuthenticodeSignature $setup
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation') { throw 'Invalid Microsoft installer signature' }
+          $install = Start-Process $setup -ArgumentList '/silent','/install' -PassThru -Wait
+          Write-Host "WebView2 installer exit: $($install.ExitCode)"
+          # If a newer runtime is already present, the UI test can still pass.
+      - name: Exercise unpacked Windows UI with WebView2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = @(Get-ChildItem dist/windows/litlib-*-windows-x64.zip)
+          if ($zip.Length -ne 1) { throw 'Expected exactly one Windows ZIP' }
+          $unpack = Join-Path $env:RUNNER_TEMP 'litlib-ui'
+          Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath $unpack
+          python tests/windows_smoke.py (Join-Path $unpack 'LitLib')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: litlib-windows-x64
+          path: dist/windows/litlib-*-windows-x64.zip
+          if-no-files-found: error

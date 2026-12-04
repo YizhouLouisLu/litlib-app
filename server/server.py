@@ -245,7 +245,11 @@ def safe_path(rel):
     """Resolve rel inside PDF_DIR; refuse anything that escapes it."""
     base = os.path.realpath(PDF_DIR)
     p = os.path.realpath(os.path.join(base, rel.lstrip("/")))
-    if os.path.commonpath([p, base]) != base:
+    try:
+        inside = os.path.normcase(os.path.commonpath([p, base])) == os.path.normcase(base)
+    except ValueError:  # Windows paths may be on different drives.
+        inside = False
+    if not inside:
         raise PermissionError("path outside the PDF folder")
     return p
 
@@ -633,8 +637,19 @@ def import_board(store, S, lookup=True):
 # ---------- folder picker and switching ----------
 def fs_places():
     h = os.path.expanduser("~")
-    out = [("主目录", h), ("文稿", os.path.join(h, "Documents")), ("桌面", os.path.join(h, "Desktop")), ("下载", os.path.join(h, "Downloads")),
-           ("iCloud 云盘", os.path.join(h, "Library", "Mobile Documents", "com~apple~CloudDocs"))]
+    out = [("主目录", h), ("文稿", os.path.join(h, "Documents")), ("桌面", os.path.join(h, "Desktop")), ("下载", os.path.join(h, "Downloads"))]
+    if sys.platform == "win32":
+        import ctypes
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        out = [("文献库默认位置", HOME_DATA)] + out
+        if env("OneDrive"):
+            out.append(("OneDrive", env("OneDrive")))
+        for i in range(26):
+            if mask & (1 << i):
+                root = chr(65 + i) + ":\\"
+                out.append(("磁盘：" + root, root))
+        return [{"label": a, "path": b} for a, b in out if os.path.isdir(b)]
+    out.append(("iCloud 云盘", os.path.join(h, "Library", "Mobile Documents", "com~apple~CloudDocs")))
     cs = os.path.join(h, "Library", "CloudStorage")
     try:
         for n in sorted(os.listdir(cs)):
@@ -659,7 +674,9 @@ def fs_list(path):
     try:
         names = os.listdir(path)
     except PermissionError:
-        raise PermissionError("macOS 没有允许文献库读取这个文件夹。到“系统设置 → 隐私与安全性 → 文件与文件夹”里给文献库授权，或者换一个文件夹。")
+        if sys.platform == "darwin":
+            raise PermissionError("macOS 没有允许文献库读取这个文件夹。到“系统设置 → 隐私与安全性 → 文件与文件夹”里给文献库授权，或者换一个文件夹。")
+        raise PermissionError("没有权限读取这个文件夹。请检查访问权限，或选择另一个文件夹。")
     dirs, pdfs = [], 0
     for n in sorted(names, key=lambda x: x.lower()):
         if n.startswith("."):
@@ -672,12 +689,12 @@ def fs_list(path):
     parent = os.path.dirname(path)
     return {"path": path, "parent": parent if parent != path else "", "dirs": dirs[:500], "pdfs": pdfs,
             "hasLibrary": os.path.isfile(os.path.join(path, "litlib.sqlite")), "writable": os.access(path, os.W_OK),
-            "synced": any(k in path for k in ("/Library/CloudStorage/", "/Mobile Documents/", "/Dropbox", "/OneDrive"))}
+            "synced": any(k in path.replace(os.sep, "/").lower() for k in ("/library/cloudstorage/", "/mobile documents/", "/dropbox", "/onedrive"))}
 
 
 def fs_mkdir(path, name):
     name = str(name or "").strip()
-    if not name or "/" in name or name.startswith("."):
+    if not name or "/" in name or name.startswith(".") or (sys.platform == "win32" and ("\\" in name or ":" in name)):
         raise ValueError("文件夹名不合法")
     p = os.path.join(os.path.realpath(os.path.expanduser(path)), name)
     os.makedirs(p, exist_ok=False)
@@ -1101,6 +1118,33 @@ def is_loopback(host):
     return host in ("127.0.0.1", "localhost", "::1")
 
 
+def watch_launcher(server, stop_path, parent_pid):
+    """Allow a packaged Windows launcher to shut down just its own server."""
+    handle = None
+    kernel = None
+    if sys.platform == "win32" and parent_pid:
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel.OpenProcess(0x00100000, False, parent_pid)  # SYNCHRONIZE
+        if not handle:
+            server.shutdown()
+            return
+    try:
+        while True:
+            if (stop_path and os.path.exists(stop_path)) or (kernel and handle and kernel.WaitForSingleObject(handle, 0) != 258):
+                server.shutdown()
+                break
+            time.sleep(0.2)
+    finally:
+        if kernel and handle:
+            kernel.CloseHandle(handle)
+
+
 def main():
     ap = argparse.ArgumentParser(description="文献库 local server")
     ap.add_argument("--import", dest="imp", metavar="FILE", help="merge documents from a JSON export")
@@ -1170,16 +1214,30 @@ def main():
         sys.exit("拒绝启动：监听 %s 时必须设置 LITLIB_TOKEN（密码）。只在可信网络里可以设 LITLIB_ALLOW_NOAUTH=1。" % HOST)
 
     os.makedirs(PDF_DIR, exist_ok=True)
-    threading.Thread(target=backup_loop, args=(store,), daemon=True).start()
     Handler.store = store
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
+    threading.Thread(target=backup_loop, args=(store,), daemon=True).start()
+    ready_path, stop_path = env("LITLIB_READY_FILE"), env("LITLIB_STOP_FILE")
+    parent_pid = int(env("LITLIB_PARENT_PID", "0"))
     log("文献库 %s  http://%s:%d   data=%s   pdfs=%s   auth=%s"
-        % (VERSION, "localhost" if is_loopback(HOST) else HOST, PORT, DATA_DIR, PDF_DIR, "on" if TOKEN else "off"))
+         % (VERSION, "localhost" if is_loopback(HOST) else HOST, PORT, DATA_DIR, PDF_DIR, "on" if TOKEN else "off"))
     try:
+        if ready_path:
+            tmp = ready_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"pid": os.getpid(), "port": srv.server_port}, f)
+            os.replace(tmp, ready_path)
+        if stop_path or parent_pid:
+            threading.Thread(target=watch_launcher, args=(srv, stop_path, parent_pid), daemon=True).start()
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        srv.server_close()
+        current = Handler.store
+        if current is not None:
+            current.close()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 /build/
 /dist/
+/windows/bin/
+/windows/obj/
 /server/data/
 /server/seed.json
 .DS_Store
