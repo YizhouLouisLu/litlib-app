@@ -145,6 +145,8 @@ class Store:
         AI.ensure_tables(self.con)
         FEED.ensure_tables(self.con)
         AGENT.ensure_tables(self.con)
+        # where each PDF was last read; kept apart from docs so scrolling does not bump the library revision
+        self.con.execute("CREATE TABLE IF NOT EXISTS reading(id TEXT PRIMARY KEY, data TEXT NOT NULL, updated REAL NOT NULL)")
         self.con.commit()
 
     def _rev(self):
@@ -206,6 +208,60 @@ class Store:
                         n += 1
             self._commit()
         return n
+
+    def get(self, col, did):
+        with self.lock:
+            row = self.con.execute("SELECT data FROM docs WHERE col = ? AND id = ?", (col, did)).fetchone()
+            if row is None:
+                raise KeyError(did)
+            return json.loads(row[0]), self._rev()
+
+    def append(self, col, did, part):
+        """Add text to a paper's notes or one equation card, against the current stored version."""
+        with self.lock:
+            self.check_writable()
+            row = self.con.execute("SELECT data FROM docs WHERE col = ? AND id = ?", (col, did)).fetchone()
+            if row is None:
+                raise KeyError(did)
+            data = json.loads(row[0])
+            text = part.get("notes")
+            if isinstance(text, str) and text.strip():
+                old = str(data.get("notes") or "").rstrip("\n")
+                data["notes"] = (old + "\n\n" if old else "") + text.strip("\n")[:20000]
+            eq = part.get("eq")
+            if isinstance(eq, dict):
+                card = {k: str(eq.get(k) or "")[:4000] for k in ("num", "ver", "tex", "status", "file", "note")}
+                card["status"] = card["status"] if card["status"] in ("copied", "checked", "rederived") else "copied"
+                page = eq.get("page")
+                if isinstance(page, int) and 0 < page < 100000:
+                    card["page"] = page
+                data["eqs"] = list(data.get("eqs") or []) + [card]
+            if data == json.loads(row[0]):
+                raise ValueError("没有要添加的内容")
+            self.con.execute("UPDATE docs SET data = ?, updated = ? WHERE col = ? AND id = ?",
+                             (json.dumps(data, ensure_ascii=False), time.time(), col, did))
+            return self._commit(), data
+
+    def reading(self, did=None):
+        with self.lock:
+            if did is not None:
+                row = self.con.execute("SELECT data FROM reading WHERE id = ?", (did,)).fetchone()
+                return json.loads(row[0]) if row else None
+            return {i: json.loads(d) for i, d in self.con.execute("SELECT id, data FROM reading")}
+
+    def set_reading(self, did, b):
+        page, pages = b.get("page"), b.get("pages")
+        if not (isinstance(page, int) and isinstance(pages, int) and 0 < page <= pages < 100000):
+            raise ValueError("页码不对")
+        num = lambda v: round(float(v), 2) if isinstance(v, (int, float)) and abs(v) < 1e6 else None
+        scale = b.get("scale")
+        data = {"page": page, "pages": pages, "top": num(b.get("top")), "left": num(b.get("left")),
+                "scale": scale if isinstance(scale, str) and re.fullmatch(r"page-width|page-fit|auto|[0-9.]{1,6}", scale) else None,
+                "t": int(time.time())}
+        with self.lock:
+            self.con.execute("INSERT OR REPLACE INTO reading VALUES(?, ?, ?)", (did, json.dumps(data), time.time()))
+            self.con.commit()
+        return data
 
     def check_writable(self):
         if self.readonly:
@@ -946,6 +1002,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.static("board.html")
             if path in ("/library", "/library/"):
                 return self.static("index.html")
+            if path == "/reader" or path.startswith("/reader/"):
+                # /reader/<paper title>?id=…: the title part only names the window
+                return self.static("reader.html")
+            m = re.match(r"^/api/doc/([a-z]+)/([^/]+)$", path)
+            if m and m.group(1) in COLS and ID_RE.match(urllib.parse.unquote(m.group(2))):
+                doc, rev = self.store.get(m.group(1), urllib.parse.unquote(m.group(2)))
+                return self.json({"doc": doc, "rev": rev})
+            if path == "/api/reading":
+                return self.json({"reading": self.store.reading()})
+            if path.startswith("/api/reading/"):
+                did = urllib.parse.unquote(path[len("/api/reading/"):])
+                if not ID_RE.match(did):
+                    return self.error(400, "条目 ID 不合法")
+                return self.json({"reading": self.store.reading(did)})
             if path.startswith("/static/"):
                 return self.static(path[len("/static/"):])
             if path == "/api/all":
@@ -1050,6 +1120,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/import-board":
                 body = self.body()
                 return self.json(import_board(self.store, body, lookup=True))
+            if path.startswith("/api/reading/"):
+                did = urllib.parse.unquote(path[len("/api/reading/"):])
+                if not ID_RE.match(did):
+                    raise ValueError("条目 ID 不合法")
+                return self.json({"reading": self.store.set_reading(did, self.body() or {})})
+            if path.startswith("/api/paper-append/"):
+                did = urllib.parse.unquote(path[len("/api/paper-append/"):])
+                if not ID_RE.match(did):
+                    raise ValueError("条目 ID 不合法")
+                rev, doc = self.store.append("papers", did, self.body() or {})
+                return self.json({"rev": rev, "doc": doc})
             if path == "/api/arxiv-pdf":
                 body = self.body() or {}
                 rel, created = arxiv_pdf(str(body.get("eprint", "")), str(body.get("key", "")))
@@ -1195,12 +1276,13 @@ class Handler(BaseHTTPRequestHandler):
         p = os.path.realpath(os.path.join(base, rel))
         if os.path.commonpath([p, base]) != base or not os.path.isfile(p):
             return self.error(404, "没有这个文件")
-        ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                 ".css": "text/css; charset=utf-8", ".json": "application/json"}.get(os.path.splitext(p)[1], "application/octet-stream")
+        ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+                 ".css": "text/css; charset=utf-8", ".json": "application/json", ".wasm": "application/wasm",
+                 ".svg": "image/svg+xml"}.get(os.path.splitext(p)[1], "application/octet-stream")
         with open(p, "rb") as f:
             data = f.read()
         # MathJax never changes between releases; the page's own scripts must not outlive an app update
-        extra = {"Cache-Control": "max-age=86400"} if rel.startswith("mathjax/") else {}
+        extra = {"Cache-Control": "max-age=86400"} if rel.startswith(("mathjax/", "pdfjs/")) else {}
         self.send(200, data, ctype, extra)
 
     def pdf(self, rel):

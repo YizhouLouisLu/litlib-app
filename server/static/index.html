@@ -260,6 +260,7 @@ button.chip:hover{background:rgba(255,255,255,.14)}
 .ph-stats .segs{color:#17181B}
 .blk{padding:7px 10px;border-radius:12px;min-height:38px;white-space:pre-wrap;cursor:text;overflow-x:auto}
 .blk:hover{background:var(--hov)}.blk.empty{color:var(--faint)}
+a.pgl{color:#2f6fde;text-decoration:none;background:#eaf1ff;border-radius:4px;padding:0 4px;white-space:nowrap}a.pgl:hover{background:#d8e6ff}
 .blk.eqd{text-align:center;padding:12px 8px}
 .ed{display:block;width:100%;border:1.5px solid var(--acc);border-radius:14px;padding:9px 12px;resize:vertical;background:var(--bg);font-size:15px;line-height:1.55;color:var(--ink)}
 .ed.mono{font-size:13px}
@@ -1069,6 +1070,13 @@ function api(path,opt={}){const h={'X-Litlib':'1'};if(window.LITLIB_AI_SECRET)h[
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const arxOk=e=>/^(\d{4}\.\d{4,5}|[a-z][a-z.-]*(\.[A-Z]{2})?\/\d{7})(v\d+)?$/.test(String(e||'').trim());
 const pdfUrl=p=>'/pdf/'+String(p).split('/').map(encodeURIComponent).join('/');
+/* the reader window is named after the paper: /reader/<title>?id=… */
+const readerUrl=(id,page)=>{const p=papers.get(id)||{};const t=String(p.title||p.key||'PDF').replace(/\s+/g,' ').slice(0,80);return '/reader/'+encodeURIComponent(t)+'?id='+encodeURIComponent(id)+(page?'&page='+page:'')};
+const pageLinks=(id,h)=>h.replace(/\[p\.(\d{1,5})\]/g,(_,n)=>`<a class="pgl" href="${esc(readerUrl(id,n))}" target="_blank" rel="noopener" title="在 PDF 第 ${n} 页打开">p.${n}</a>`);
+let reading={};
+const readTxt=id=>{const r=reading[id];return r&&r.pages?`读到 ${r.page}/${r.pages} 页`:''};
+const readNote=id=>`<span class="mut" data-rd="${esc(id)}">${readTxt(id)}</span>`;
+async function loadReading(){try{reading=(await api('/api/reading')).reading||{}}catch(e){return}document.querySelectorAll('[data-rd]').forEach(el=>{el.textContent=readTxt(el.dataset.rd)})}
 async function inspire(q){return parseBib(await api('/api/inspire?q='+encodeURIComponent(q)))}
 const permMsg=e=>String((e&&e.message)||e);
 async function fetchMany(lines,onRow){const out=[];for(const raw of lines){const q=ident(raw);if(!q){onRow({raw,msg:'无法识别'});continue}
@@ -1239,9 +1247,9 @@ const link=(u,t)=>/^https:\/\//.test(u||'')?`<a class="lk" href="${esc(u)}" targ
 const prop=(k,v)=>`<div class="pk">${k}</div><div class="pv">${v}</div>`;
 const inp=(f,v,extra='')=>`<input data-edit data-f="${f}" value="${esc(v)}" ${extra}>`;
 const sel=(f,L,v)=>`<select data-edit data-f="${f}">${L.map(x=>`<option value="${x[0]}"${x[0]===(v||L[0][0])?' selected':''}>${esc(x[1])}</option>`).join('')}</select>`;
-function blk(f,v,ph,c=''){const has=!!String(v||'').trim();const shown=has?(c==='eqd'?'$$'+v+'$$':v):ph;return `<div class="blk ${c}${has?'':' empty'}" data-f="${esc(f)}" data-ph="${esc(ph)}" data-c="${c}" tabindex="0" role="button" aria-label="编辑">${esc(shown)}</div>`}
+function blk(f,v,ph,c=''){const has=!!String(v||'').trim();const shown=has?(c==='eqd'?'$$'+v+'$$':v):ph;return `<div class="blk ${c}${has?'':' empty'}" data-f="${esc(f)}" data-ph="${esc(ph)}" data-c="${c}" tabindex="0" role="button" aria-label="编辑">${has&&f==='notes'&&openId?pageLinks(openId,esc(shown)):esc(shown)}</div>`}
 const refLink=k=>{const p=inLib(k);return p?`<button class="lk" data-act="open" data-id="${esc(idOf(k))}">${esc(p.title||k)}</button><span class="mono mut">${esc(k)}</span>`:`<span class="mono">${esc(k)}</span><span class="mut">（不在库中）</span>`};
-function eqCard(e,i){return `<div class="eq"><div class="eqh"><label>式号 <input data-edit data-f="eqs.${i}.num" value="${esc(e.num)}" placeholder="(2.16)"></label><label>版本 <input class="xs" data-edit data-f="eqs.${i}.ver" value="${esc(e.ver)}" placeholder="v2"></label>${sel('eqs.'+i+'.status',EQS,e.status)}<span class="grow"></span><button class="ghost sm" data-act="eq-del" data-i="${i}">删除</button></div>
+function eqCard(e,i){return `<div class="eq"><div class="eqh"><label>式号 <input data-edit data-f="eqs.${i}.num" value="${esc(e.num)}" placeholder="(2.16)"></label><label>版本 <input class="xs" data-edit data-f="eqs.${i}.ver" value="${esc(e.ver)}" placeholder="v2"></label>${e.page&&openId?`<a class="pgl" href="${esc(readerUrl(openId,e.page))}" target="_blank" rel="noopener" title="在 PDF 中查看">p.${+e.page}</a>`:''}${sel('eqs.'+i+'.status',EQS,e.status)}<span class="grow"></span><button class="ghost sm" data-act="eq-del" data-i="${i}">删除</button></div>
 ${blk('eqs.'+i+'.tex',e.tex,'点击输入 LaTeX（不用加 $$）','eqd')}
 <div class="eqf"><input data-edit data-f="eqs.${i}.file" value="${esc(e.file)}" placeholder="核对文件，如 notebooks/eq216.nb" aria-label="核对文件"><input data-edit data-f="eqs.${i}.note" value="${esc(e.note)}" placeholder="备注：约定差异、勘误等" aria-label="备注"></div></div>`}
 
@@ -1253,7 +1261,7 @@ function renderPaper(){const id=openId,p=papers.get(id);main.dataset.v='paper:'+
  const cites=[...mans.values()].map(m=>{const c=(m.cites||[]).find(c=>c.key===p.key);return c?{name:m.name,at:c.at||[]}:null}).filter(Boolean);
  const back=[...papers.values()].flatMap(o=>(o.rel||[]).filter(r=>r.key===p.key).map(r=>({o,r})));
  main.innerHTML=`<div class="wrap narrow">
-<section class="p-hero cc c-${pcol(p)}"><div class="ph-top"><button class="pillbtn" data-act="back">${ic('back','sm')}${esc(viewName())}</button><span class="mb-tag">${esc(lab(DEPTH,p.depth||'unread')[1])}</span><span class="mb-tag">${esc(lab(PUB,p.pub||'arxiv')[1])}</span>${p.year?`<span class="mb-tag">${esc(p.year)}</span>`:''}<span class="grow"></span>${/^https:/.test(ins)?`<a class="ph-a" href="${esc(ins)}" target="_blank" rel="noopener">INSPIRE ${ic('go','sm')}</a>`:''}${ax?`<a class="ph-a" href="${esc(ax)}" target="_blank" rel="noopener">arXiv ${ic('go','sm')}</a>`:''}${p.pdfPath?`<a class="ph-a" href="${esc(pdfUrl(p.pdfPath))}" target="_blank" rel="noopener">PDF ${ic('go','sm')}</a>`:''}<button class="ph-a" data-act="del">${ic('trash','sm')}删除</button></div>
+<section class="p-hero cc c-${pcol(p)}"><div class="ph-top"><button class="pillbtn" data-act="back">${ic('back','sm')}${esc(viewName())}</button><span class="mb-tag">${esc(lab(DEPTH,p.depth||'unread')[1])}</span><span class="mb-tag">${esc(lab(PUB,p.pub||'arxiv')[1])}</span>${p.year?`<span class="mb-tag">${esc(p.year)}</span>`:''}<span class="grow"></span>${/^https:/.test(ins)?`<a class="ph-a" href="${esc(ins)}" target="_blank" rel="noopener">INSPIRE ${ic('go','sm')}</a>`:''}${ax?`<a class="ph-a" href="${esc(ax)}" target="_blank" rel="noopener">arXiv ${ic('go','sm')}</a>`:''}${p.pdfPath?`<a class="ph-a" href="${esc(readerUrl(openId))}" target="_blank" rel="noopener" title="在阅读器中打开">PDF ${ic('go','sm')}</a>`:''}<button class="ph-a" data-act="del">${ic('trash','sm')}删除</button></div>
 ${blk('title',p.title,'无标题','ptitle')}
 <div class="ph-au">${esc(shortAu(p.authors))}${p.journal?' · '+esc(p.journal):''}</div>
 <div class="ph-stats"><span>阅读深度 ${segs(p.depth)} <b>${esc(lab(DEPTH,p.depth||'unread')[1])}</b></span><span>方程卡 <b>${(p.eqs||[]).length}</b></span><span>关联 <b>${(p.rel||[]).length+back.length}</b></span><span>稿件引用 <b>${cites.length}</b></span><span>INSPIRE <b>${p.checked?esc(p.checked):'未核对'}</b></span></div></section>
@@ -1269,7 +1277,7 @@ ${prop('阅读深度',sel('depth',DEPTH,p.depth))}
 ${prop('项目',inP.map(x=>projTag(x,true)).join('')+(others.length?`<select data-edit data-act="proj-add" aria-label="归入项目"><option value="">＋ 归入项目</option>${others.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select>`:''))}
 ${prop('INSPIRE 核对',`<input type="date" data-edit data-f="checked" value="${esc(p.checked)}" aria-label="核对日期"><button class="ghost sm" data-act="today">今天已核对</button>`)}
 ${prop('云端链接',inp('drive',p.drive,'placeholder="Google Drive 等网页链接（可选）" aria-label="云端链接"')+link(p.drive,'打开 ↗'))}
-${prop('本地 PDF',inp('pdfPath',p.pdfPath,'class="mono" placeholder="PDF 文件夹里的相对路径" aria-label="本地 PDF 路径"')+(p.pdfPath?`<a class="lk" href="${esc(pdfUrl(p.pdfPath))}" target="_blank" rel="noopener">打开 ↗</a>`:'')+'<button class="ghost sm" data-act="pdf-find">查找</button>'+(arxOk(p.eprint)&&!p.pdfPath?'<button class="ghost sm" data-act="arxiv-dl">下载 arXiv PDF</button>':''))}
+${prop('本地 PDF',inp('pdfPath',p.pdfPath,'class="mono" placeholder="PDF 文件夹里的相对路径" aria-label="本地 PDF 路径"')+(p.pdfPath?`<a class="lk" href="${esc(readerUrl(openId))}" target="_blank" rel="noopener" title="在阅读器中打开">打开 ↗</a>${readNote(openId)}<a class="lk sm" href="${esc(pdfUrl(p.pdfPath))}" target="_blank" rel="noopener" title="用系统自带的 PDF 显示打开">系统阅读器</a>`:'')+'<button class="ghost sm" data-act="pdf-find">查找</button>'+(arxOk(p.eprint)&&!p.pdfPath?'<button class="ghost sm" data-act="arxiv-dl">下载 arXiv PDF</button>':''))}
 ${prop('标签',tagEditor(p))}
 </div>
 <h2>逻辑骨架</h2>${SKEL.map(([k,l])=>`<div class="lab">${l}</div>${blk('skeleton.'+k,(p.skeleton||{})[k],'点击填写')}`).join('')}
@@ -1361,7 +1369,7 @@ function manDialog(mid){const m=mid&&mans.get(mid);
   setMan(id,{name,files:srcs.map(s=>s[0]),cites:[...all].map(([key,at])=>({key,at:at.slice(0,50)})),updated:Date.now()});refresh()})}
 
 /* ---------- events ---------- */
-function open(id){openId=id;render();scrollTo(0,0)}
+function open(id){openId=id;render();scrollTo(0,0);loadReading()}
 function act(n,a){const id=openId,p=id&&papers.get(id);
  switch(n){
  case'back':openId=null;render();break;
@@ -1439,7 +1447,7 @@ function apply(a){papers=new Map(Object.entries(a.papers||{}));mans=new Map(Obje
  const bp=Object.entries(a.projects||{}).filter(([,v])=>v&&(v.name||v.short)).map(([id,v])=>({id,name:v.short||v.name,full:v.name||'',order:+(v.order??999),color:v.color||'',icon:v.icon||hashIcon(id)})).sort((x,y)=>x.order-y.order||String(x.full).localeCompare(String(y.full)));const l=a.meta&&a.meta.projects&&a.meta.projects.list;projects=bp.length?bp:(Array.isArray(l)?l:[]);if(pendingOpen&&papers.has(pendingOpen)){openId=pendingOpen;pendingOpen=null}if(pendingAdd){pendingAdd=null;setTimeout(addDialog,0)}rev=a.rev||0;loaded=true;note('');refresh()}
 async function pull(force){if(pulling)return;pulling=true;try{const r=await api('/api/rev');if(window.LitFeed)LitFeed.poll(r);if(force||r.rev!==rev){const a=await api('/api/all');if(force||inflight===0)apply(a)}note(r.warn||'')}catch(e){note('连不上文献库服务器：'+permMsg(e))}finally{pulling=false}}
 async function init(){try{apply(await api('/api/all'))}catch(e){loaded=true;note('连不上文献库服务器：'+permMsg(e));render()}
- setInterval(()=>{if(!document.hidden)pull()},5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()})}
+ setInterval(()=>{if(!document.hidden)pull()},5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){pull();if(openId)loadReading()}});addEventListener('focus',()=>{if(openId)loadReading()})}
 window.LitLib={api,esc,ic,typeset,status,overlay,closeOv,copy,tagLabel,allTags,main,get view(){return view},get projects(){return projects},get papers(){return papers},render:()=>render(),renderSide:()=>renderSide(),pull:f=>pull(f)};
 route();init();
 }

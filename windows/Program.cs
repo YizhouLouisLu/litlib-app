@@ -159,7 +159,7 @@ internal sealed class MainWindow : Form
             if (!e.IsUserInitiated || !Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)) return;
             if (IsLocal(uri))
             {
-                if (uri.AbsolutePath.StartsWith("/pdf/", StringComparison.Ordinal))
+                if (uri.AbsolutePath.StartsWith("/pdf/", StringComparison.Ordinal) || uri.AbsolutePath.StartsWith("/reader/", StringComparison.Ordinal))
                     await WithErrors(async () => { await OpenPdf(uri, test: false); });
                 else view.Source = uri;
             }

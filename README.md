@@ -33,6 +33,18 @@ open build
 
 默认数据目录为 `~/Library/Application Support/litlib/`，日志为 `~/Library/Logs/litlib.log`。初始库不附带个人资料、PDF 或稿件方程数据。应用默认只监听 `127.0.0.1:8787`；若端口已有另一个文献库服务，应用可能接入该服务。写入前先确认目标是你预期的库。
 
+## PDF 阅读器
+
+本版改动见 [更新说明](CHANGELOG.md)。
+
+条目里点「打开」或「PDF」，PDF 在独立窗口的阅读器里打开；旁边的「系统阅读器」仍可用系统自带的 PDF 显示。阅读器基于内置的 [PDF.js](https://github.com/mozilla/pdf.js)（6.5.438，Apache-2.0，离线打包在 `server/static/pdfjs/`），Mac 和 Windows 版共用。
+
+- **快捷键**：↑/↓ 滚动，空格/⇧空格翻一屏，←/→ 上一页/下一页，Home/End 或 ⌘↑/⌘↓ 到开头/结尾，G 跳页，⌘[ / ⌘]（或 ⌥←/⌥→）回跳/前进，⌘F 搜索、⌘G 下一处，+/−/0 缩放，O 目录，T 缩略图，N 笔记栏，? 查看全部。缩放请用不带 ⌘ 的 +/−/0 或触控板捏合：Mac 版菜单里的 ⌘+/⌘− 作用于主窗口。
+- **跳转与回跳**：点文中的公式号、引用、章节或目录会跳过去，左下角出现「回到第 N 页」，可以连续回跳。鼠标停在这类链接上，会预览目标位置。
+- **阅读位置**：每篇记住上次读到的页和位置，存在本机数据库（`reading` 表，不进 JSON 备份），条目详情里显示「读到 n/m 页」。
+- **笔记**：笔记栏显示这篇的阅读状态、标签和笔记，可直接编辑。选中文字点「摘到笔记」，会追加为 `> 原文 [p.12]`；笔记里的 `[p.12]` 在阅读器和条目详情里都可点击，打开到那一页。若同一篇的笔记在别处改过，保存时会提示，不会悄悄覆盖。
+- **方程卡**：选中公式点「建方程卡」，自动带上页码、arXiv 版本（从文件名推断）和同一行的式号，LaTeX 需要自己改写后保存，卡片出现在条目详情的方程卡里。
+
 ## 今日 arXiv 与 AI 模型（可选）
 
 文献页左侧的「今日 arXiv」每天从 arXiv 取你关注分类的新论文（RSS，最多每 3 小时一次；应用关着时漏掉的日子，下次打开时用 arXiv API 补上，最多 7 天）。排序全部在本机完成：
@@ -88,6 +100,8 @@ curl -fsS --max-time 35 http://127.0.0.1:8787/api/add \
 ```sh
 /usr/bin/python3 tests/smoke.py
 /usr/bin/python3 tests/feed_ai.py   # 每日 arXiv 与 AI 调用：离线，用假的 CLI
+/usr/bin/python3 tests/reader.py    # PDF 阅读器的服务端：页面、PDF.js 资源、阅读位置、摘录和方程卡
+/usr/bin/python3 tests/agent.py     # 科研 Agent
 ```
 
 测试使用隔离的临时库与随机回环端口，不访问 INSPIRE/arXiv，也不接触已有文献库。内置 MathJax 的许可证见 [server/static/mathjax/LICENSE](server/static/mathjax/LICENSE)。
