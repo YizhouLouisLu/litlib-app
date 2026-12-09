@@ -1086,9 +1086,24 @@ async function fetchMany(lines,onRow){const out=[];for(const raw of lines){const
 function pdfTerms(p){const t=new Set();const e=String(p.eprint||'').split('/').pop().replace(/v\d+$/,'');if(/^[\w.]+$/.test(e)&&e.length>=7)t.add(e);
  const last=String(p.key||'').split(':')[0].replace(/[^A-Za-z]/g,''),yr=String(p.year||'').replace(/\D/g,'');if(last.length>1&&yr.length===4)t.add(last+'*'+yr);
  const st=String(p.key||'').replace(/[^A-Za-z0-9._-]+/g,'_');if(st.length>=3)t.add(st);return[...t]}
+/* a PDF chosen on this computer (file dialog or drag and drop) is copied into the PDF folder and linked */
+function pickPdf(id){if(!papers.get(id))return;const i=document.createElement('input');i.type='file';i.accept='.pdf,application/pdf';i.onchange=()=>{if(i.files&&i.files[0])uploadPdf(id,i.files[0])};i.click()}
+async function uploadPdf(id,file){const p=papers.get(id);if(!p||!file)return;
+ if(!/\.pdf$/i.test(file.name)&&file.type!=='application/pdf'){status('请选择 PDF 文件',true);return}
+ status('正在把 '+file.name+'（'+(file.size/1048576).toFixed(1)+' MB）复制到 PDF 文件夹…');
+ try{const h={'X-Litlib':'1','Content-Type':'application/pdf'};
+  const r=await fetch('/api/pdf-upload?key='+encodeURIComponent(p.key||'')+'&name='+encodeURIComponent(file.name),{method:'POST',headers:h,body:file});
+  const b=await r.json().catch(()=>({}));if(!r.ok)throw new Error(b.error||('HTTP '+r.status));
+  const old=p.pdfPath;await setField(id,'pdfPath',b.path);
+  status((b.created?'已复制并关联：':'PDF 文件夹里已有同样的文件，已关联：')+b.path+(old&&old!==b.path?'。原来关联的文件仍在原处':''))}
+ catch(e){status('没有复制：'+permMsg(e),true)}}
+const dragFiles=e=>!!(e.dataTransfer&&[...e.dataTransfer.types].includes('Files'));
+document.addEventListener('dragover',e=>{if(dragFiles(e)){e.preventDefault();e.dataTransfer.dropEffect=openId&&papers.get(openId)?'copy':'none'}});
+document.addEventListener('drop',e=>{if(!dragFiles(e))return;e.preventDefault();const f=[...e.dataTransfer.files].find(f=>/\.pdf$/i.test(f.name)||f.type==='application/pdf');
+ if(!openId||!papers.get(openId)){status('先打开一篇文献，再把 PDF 拖进来',true);return}if(!f){status('拖进来的不是 PDF',true);return}uploadPdf(openId,f)});
 async function findPdf(p){const terms=pdfTerms(p);if(!terms.length){status('这篇文献没有 arXiv 号或年份，无法按文件名查找',true);return}
- overlay(`<h3>在 PDF 文件夹里查找</h3><p class="sub" id="fpS"></p><ul class="res" id="fpR"></ul><div class="row end"><button class="btn" data-x="close">关闭</button></div>`);
- $('#fpS').textContent='查找文件名含 '+terms.join(' 或 ')+' 的 PDF…';const id=openId;
+ overlay(`<h3>在 PDF 文件夹里查找</h3><p class="sub" id="fpS"></p><ul class="res" id="fpR"></ul><div class="row end"><button class="btn" id="fpPick">从电脑里选择…</button><button class="btn" data-x="close">关闭</button></div>`);
+ $('#fpS').textContent='查找文件名含 '+terms.join(' 或 ')+' 的 PDF…';const id=openId;$('#fpPick').onclick=()=>{closeOv();pickPdf(id)};
  try{const r=await api('/api/pdf-find?'+terms.map(t=>'t='+encodeURIComponent(t)).join('&'));const ul=$('#fpR');if(!ul)return;const L=r.files||[];
   $('#fpS').textContent=L.length?'找到 '+L.length+' 个文件，点一个即可关联到这篇文献：':'没有找到文件名匹配的 PDF。可以手动填写 PDF 文件夹里的相对路径。';
   L.forEach(f=>{const li=document.createElement('li'),b=document.createElement('button');b.textContent=f;b.onclick=()=>{setField(id,'pdfPath',f);closeOv();status('已关联 PDF')};li.append(b);ul.append(li)})}
@@ -1108,13 +1123,13 @@ async function infoDlg(){try{info=await api('/api/info')}catch(e){}
  const miss=[...papers.values()].filter(p=>arxOk(p.eprint)&&!p.pdfPath).length;
  const short=p=>String(p||'').replace(/^\/Users\/[^/]+/,'~');
  overlay(`<h3>服务器与备份</h3>
-<div class="fold-card"><div class="fold-ic">${ic('gear')}</div><div class="fold-b"><div class="fold-t">数据文件夹${info.dataMissing?' <span class="tag c-red">连不上</span>':''}</div><div class="fold-p mono" title="${esc(info.data||'')}">${esc(short(info.data))}</div><div class="fold-s">数据库 litlib.sqlite 和每日备份（backups/）都在这里。${info.data!==info.homeData?`默认位置是 <span class="mono">${esc(short(info.homeData))}</span>。`:''}</div></div><button class="btn" id="chData">更改…</button></div>
+<div class="fold-card"><div class="fold-ic">${ic('gear')}</div><div class="fold-b"><div class="fold-t">数据文件夹${info.dataMissing?' <span class="tag c-red">连不上</span>':''}${info.portable?' <span class="tag">便携</span>':''}</div><div class="fold-p mono" title="${esc(info.data||'')}">${esc(short(info.data))}</div><div class="fold-s">${info.portable?`和 app 放在一起的「文献库数据」文件夹：任何一台 Mac 打开这份 app，用的都是这里的数据库、每日备份和 PDF 设置。这台 Mac 的 <span class="mono">${esc(short(info.homeData))}/backups</span> 里也会每天另存一份备份。`:`数据库 litlib.sqlite 和每日备份（backups/）都在这里。${info.data!==info.homeData?`默认位置是 <span class="mono">${esc(short(info.homeData))}</span>；这台 Mac 上也会每天另存一份备份。`:''}`}</div></div>${info.portable?'':'<button class="btn" id="chData">更改…</button>'}</div>
 <div class="fold-card"><div class="fold-ic">${ic('pdf')}</div><div class="fold-b"><div class="fold-t">PDF 文件夹${info.pdfDirExists===false?' <span class="tag c-red">不存在</span>':''}</div><div class="fold-p mono" title="${esc(info.pdfDir||'')}">${esc(short(info.pdfDir))}</div><div class="fold-s">“查找”和“打开”在这里找 PDF；arXiv PDF 下载到其中的 <span class="mono">${esc(info.arxivSubdir||'（根目录）')}</span>。</div></div><button class="btn" id="chPdf">更改…</button></div>
 <div class="row"><button class="btn" id="ifAi">AI 模型…</button><button class="btn" id="ifFeed">每日 arXiv 订阅…</button></div>
 <div class="row"><a class="btn" href="/api/export" download>下载完整备份（JSON）</a>${miss?`<button class="btn" id="ifDl">下载缺失的 arXiv PDF（${miss} 篇）</button>`:''}${info.auth?'<button class="btn" id="ifOut">退出登录</button>':''}</div>
 <p class="sub">数据库每天自动备份一份到数据文件夹的 backups 里。恢复或迁移：<span class="mono">python3 server.py --import 备份.json</span>。版本 ${esc(info.version||'')}</p>
 <div class="row end"><button class="btn" data-x="close">关闭</button></div>`);
- $('#chData').onclick=()=>folderPicker('data',info.data);$('#chPdf').onclick=()=>folderPicker('pdf',info.pdfDir);
+ if($('#chData'))$('#chData').onclick=()=>folderPicker('data',info.data);$('#chPdf').onclick=()=>folderPicker('pdf',info.pdfDir);
  $('#ifAi').onclick=()=>window.LitFeed&&LitFeed.aiDialog();$('#ifFeed').onclick=()=>window.LitFeed&&LitFeed.settingsDialog();
  const d=$('#ifDl');if(d)d.onclick=dlMissing;const o=$('#ifOut');if(o)o.onclick=()=>api('/api/logout',{method:'POST',body:{}}).then(()=>location.href='/login')}
 let FP=null;
@@ -1277,7 +1292,7 @@ ${prop('阅读深度',sel('depth',DEPTH,p.depth))}
 ${prop('项目',inP.map(x=>projTag(x,true)).join('')+(others.length?`<select data-edit data-act="proj-add" aria-label="归入项目"><option value="">＋ 归入项目</option>${others.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select>`:''))}
 ${prop('INSPIRE 核对',`<input type="date" data-edit data-f="checked" value="${esc(p.checked)}" aria-label="核对日期"><button class="ghost sm" data-act="today">今天已核对</button>`)}
 ${prop('云端链接',inp('drive',p.drive,'placeholder="Google Drive 等网页链接（可选）" aria-label="云端链接"')+link(p.drive,'打开 ↗'))}
-${prop('本地 PDF',inp('pdfPath',p.pdfPath,'class="mono" placeholder="PDF 文件夹里的相对路径" aria-label="本地 PDF 路径"')+(p.pdfPath?`<a class="lk" href="${esc(readerUrl(openId))}" target="_blank" rel="noopener" title="在阅读器中打开">打开 ↗</a>${readNote(openId)}<a class="lk sm" href="${esc(pdfUrl(p.pdfPath))}" target="_blank" rel="noopener" title="用系统自带的 PDF 显示打开">系统阅读器</a>`:'')+'<button class="ghost sm" data-act="pdf-find">查找</button>'+(arxOk(p.eprint)&&!p.pdfPath?'<button class="ghost sm" data-act="arxiv-dl">下载 arXiv PDF</button>':''))}
+${prop('本地 PDF',inp('pdfPath',p.pdfPath,'class="mono" placeholder="PDF 文件夹里的相对路径" aria-label="本地 PDF 路径"')+(p.pdfPath?`<a class="lk" href="${esc(readerUrl(openId))}" target="_blank" rel="noopener" title="在阅读器中打开">打开 ↗</a>${readNote(openId)}<a class="lk sm" href="${esc(pdfUrl(p.pdfPath))}" target="_blank" rel="noopener" title="用系统自带的 PDF 显示打开">系统阅读器</a>`:'')+'<button class="ghost sm" data-act="pdf-find">查找</button><button class="ghost sm" data-act="pdf-pick" title="从这台电脑选一个 PDF，复制到 PDF 文件夹并关联（也可以把 PDF 直接拖到这一页）">选择文件…</button>'+(arxOk(p.eprint)&&!p.pdfPath?'<button class="ghost sm" data-act="arxiv-dl">下载 arXiv PDF</button>':''))}
 ${prop('标签',tagEditor(p))}
 </div>
 <h2>逻辑骨架</h2>${SKEL.map(([k,l])=>`<div class="lab">${l}</div>${blk('skeleton.'+k,(p.skeleton||{})[k],'点击填写')}`).join('')}
@@ -1394,6 +1409,7 @@ function act(n,a){const id=openId,p=id&&papers.get(id);
  case'rail':setRail(!railWide);break;
  case'inspire-refresh':refreshFromInspire(id);break;
  case'pdf-find':findPdf(p);break;
+ case'pdf-pick':pickPdf(openId);break;
  case'arxiv-dl':dlArxiv(id);break;
  case'man-fill':{const m=mans.get(a.dataset.mid),miss=(m.cites||[]).filter(c=>!inLib(c.key)).map(c=>c.key);
   overlay(`<h3>从 INSPIRE 补全缺失的键</h3><p class="sub" id="mfS">查询中…</p><ul class="res" id="mfR"></ul><div class="row end"><button class="btn" data-x="close">关闭</button></div>`);

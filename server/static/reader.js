@@ -58,6 +58,8 @@ let paper = null, pdfDoc = null, viewer = null, linkService = null, eventBus = n
     pdfDoc = await lib.getDocument({ url: pdfUrl(rel), cMapUrl: '/static/pdfjs/cmaps/', cMapPacked: true,
       standardFontDataUrl: '/static/pdfjs/standard_fonts/', wasmUrl: '/static/pdfjs/wasm/', iccUrl: '/static/pdfjs/iccs/' }).promise;
   } catch (e) {
+    let info = {}; try { info = await api('/api/info') } catch (_) { }
+    if (info.pdfDirExists === false) return fatal(`PDF 文件夹现在不可用：${esc(info.pdfDir || '')}<br>外置硬盘或网络盘连上后再打开。`);
     return fatal(`打不开这份 PDF：${esc(e.message)}<br><a href="${esc(pdfUrl(rel))}">用系统阅读器打开</a>`);
   }
   viewer.setDocument(pdfDoc);

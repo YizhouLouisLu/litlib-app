@@ -8,6 +8,7 @@ Configuration (environment variables):
   LITLIB_DATA          data folder (SQLite database, backups)   default: ./data
   LITLIB_PDF_DIR       PDF folder                               default: <data>/pdfs
   LITLIB_ARXIV_SUBDIR  subfolder of the PDF folder for arXiv downloads   default: arxiv
+  LITLIB_IMPORT_SUBDIR subfolder for PDFs picked on this computer        default: imported
   LITLIB_HOST          bind address                             default: 127.0.0.1
   LITLIB_PORT          port                                     default: 8787
   LITLIB_TOKEN         password; required when LITLIB_HOST is not a loopback address
@@ -35,6 +36,7 @@ import os
 import re
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -61,6 +63,8 @@ def env(key, default=""):
 DATA_DIR = os.path.abspath(os.path.expanduser(env("LITLIB_DATA", os.path.join(ROOT, "data"))))
 PDF_DIR = os.path.abspath(os.path.expanduser(env("LITLIB_PDF_DIR", os.path.join(DATA_DIR, "pdfs"))))
 ARXIV_SUB = env("LITLIB_ARXIV_SUBDIR", "arxiv").strip("/")
+IMPORT_SUB = env("LITLIB_IMPORT_SUBDIR", "imported").strip("/")
+MAX_PDF = 500 * 1024 * 1024
 HOST = env("LITLIB_HOST", "127.0.0.1")
 PORT = int(env("LITLIB_PORT", "8787"))
 TOKEN = env("LITLIB_TOKEN", "")
@@ -75,6 +79,53 @@ HOME_DATA = DATA_DIR
 LOC_FILE = os.path.join(HOME_DATA, "location.json")
 ENV_PDF = env("LITLIB_PDF_DIR", "")
 DATA_MISSING = ""   # set when the chosen data folder cannot be reached
+PORTABLE_NAME = "文献库数据"
+
+
+def portable_dir():
+    """Portable mode: a folder named 文献库数据 holding litlib.sqlite next to 文献库.app (for example both on an
+    external drive). Any Mac that opens that copy of the app then uses the same library."""
+    p = ROOT
+    while p and os.path.dirname(p) != p:
+        if p.endswith(".app"):
+            d = os.path.join(os.path.dirname(p), PORTABLE_NAME)
+            return d if os.path.isfile(os.path.join(d, "litlib.sqlite")) else ""
+        p = os.path.dirname(p)
+    return ""
+
+
+PORTABLE = portable_dir()
+PORTABLE_FILE = os.path.join(PORTABLE, "portable.json") if PORTABLE else ""
+
+
+def read_portable():
+    try:
+        with open(PORTABLE_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def write_portable(d):
+    tmp = PORTABLE_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, PORTABLE_FILE)
+
+
+def portable_pdf(path):
+    """Store the PDF folder relative to the data folder when both are on the same disk, so it survives a different
+    mount point or drive name on another Mac."""
+    try:
+        if os.stat(path).st_dev == os.stat(PORTABLE).st_dev:
+            # Paths may reach the same volume through different symlink aliases
+            # (e.g. /var versus /private/var on macOS). Canonicalize both ends
+            # before computing a portable relative path.
+            return os.path.relpath(os.path.realpath(path), os.path.realpath(PORTABLE))
+    except OSError:
+        pass
+    return path
 
 
 def read_location():
@@ -109,6 +160,18 @@ def apply_location():
     pd = loc.get("pdf")
     if pd and loc.get("pdfEnv", "") == ENV_PDF:
         PDF_DIR = pd
+    if PORTABLE:
+        # the folder beside the app wins over this Mac's own settings
+        DATA_DIR, DATA_MISSING = PORTABLE, ""
+        port = read_portable()
+        if port.get("pdf"):
+            PDF_DIR = os.path.normpath(os.path.join(PORTABLE, os.path.expanduser(port["pdf"])))
+        elif pd and os.path.isdir(pd):
+            # first start in portable mode: take this Mac's PDF folder along
+            try:
+                write_portable(dict(port, pdf=portable_pdf(pd)))
+            except OSError:
+                pass
 
 
 apply_location()
@@ -137,6 +200,9 @@ class Store:
         self.lock = threading.Lock()
         self.con = sqlite3.connect(path, check_same_thread=False)
         self.con.execute("PRAGMA journal_mode=WAL")
+        # macOS: make a commit reach the disk itself, not only the drive's cache (matters for external drives)
+        self.con.execute("PRAGMA fullfsync=ON")
+        self.con.execute("PRAGMA checkpoint_fullfsync=ON")
         self.con.execute(
             "CREATE TABLE IF NOT EXISTS docs(col TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,"
             " updated REAL NOT NULL, PRIMARY KEY(col, id))")
@@ -283,21 +349,47 @@ class Store:
             target.close()
 
 
+def ensure_pdf_dir():
+    """Create the PDF folder when its parent exists. A folder on an external or network drive that is not
+    connected is left alone: the library still starts, and PDFs open again once the drive is back."""
+    if os.path.isdir(PDF_DIR):
+        return True
+    parts = PDF_DIR.split(os.sep)
+    volume = os.sep.join(parts[:3]) if PDF_DIR.startswith("/Volumes/") else ""
+    if not volume or os.path.isdir(volume):   # never create folders under /Volumes for a drive that is not mounted
+        try:
+            os.makedirs(PDF_DIR, exist_ok=True)
+            return True
+        except OSError as e:
+            log("PDF 文件夹无法创建：%s（%s）" % (PDF_DIR, e))
+            return False
+    log("PDF 文件夹现在不可用：%s。外置硬盘或网络盘连上后，PDF 会自动恢复。" % PDF_DIR)
+    return False
+
+
 def backup_loop(store=None):
     while True:
         try:
             store = Handler.store
             if store.readonly:
                 time.sleep(600); continue
-            folder = os.path.join(DATA_DIR, "backups")
-            os.makedirs(folder, exist_ok=True)
             name = "litlib-%s.sqlite" % datetime.date.today().isoformat()
-            dest = os.path.join(folder, name)
-            if not os.path.exists(dest):
-                store.backup(dest)
-                old = sorted(f for f in os.listdir(folder) if f.startswith("litlib-") and f.endswith(".sqlite"))
-                for f in old[:-BACKUP_KEEP] if BACKUP_KEEP > 0 else []:
-                    os.remove(os.path.join(folder, f))
+            # one copy beside the data; when the data lives elsewhere (external drive, portable copy) a second copy
+            # stays on this Mac, so losing the drive does not lose the backups too
+            places = [(os.path.join(DATA_DIR, "backups"), BACKUP_KEEP)]
+            if os.path.realpath(DATA_DIR) != os.path.realpath(HOME_DATA):
+                places.append((os.path.join(HOME_DATA, "backups"), BACKUP_KEEP))
+            for folder, keep in places:
+                try:
+                    os.makedirs(folder, exist_ok=True)
+                    dest = os.path.join(folder, name)
+                    if not os.path.exists(dest):
+                        store.backup(dest)
+                        old = sorted(f for f in os.listdir(folder) if f.startswith("litlib-") and f.endswith(".sqlite"))
+                        for f in old[:-keep] if keep > 0 else []:
+                            os.remove(os.path.join(folder, f))
+                except Exception as e:
+                    log("backup failed in %s: %s" % (folder, e))
         except Exception as e:  # keep serving even if a backup fails
             log("backup failed: %s" % e)
         time.sleep(3600)
@@ -775,6 +867,8 @@ def set_pdf_dir(path):
     loc = read_location()
     loc.update({"pdf": path, "pdfEnv": ENV_PDF})
     write_location(loc)
+    if PORTABLE:
+        write_portable(dict(read_portable(), pdf=portable_pdf(path)))
     PDF_DIR = path
     log("PDF folder set to %s" % path)
     return {"pdfDir": PDF_DIR}
@@ -790,6 +884,8 @@ def set_data_dir(path, mode):
     if not os.access(new, os.W_OK):
         raise ValueError("这个文件夹不能写入：%s" % new)
     cur, old = os.path.realpath(DATA_DIR), Handler.store
+    if PORTABLE and new != cur:
+        raise ValueError("这份文献库是便携式的：数据固定在 app 旁边的「%s」文件夹里。要换位置，先退出文献库，把那个文件夹移走或改名。" % PORTABLE_NAME)
     target = os.path.join(new, "litlib.sqlite")
     if new == cur and not DATA_MISSING:
         return {"data": DATA_DIR, "changed": False}
@@ -854,6 +950,58 @@ def reconnect_data():
 
 ARX_LOCK = threading.Lock()
 ARX_LAST = [0.0]
+PDF_IMPORT_LOCK = threading.Lock()
+
+
+def import_pdf(stream, length, key, filename):
+    """Copy a PDF the user picked into the PDF folder, named after the paper's texkey. An identical file already there
+    is reused; a different file with the same name gets a numbered name instead of being overwritten."""
+    if not os.path.isdir(PDF_DIR):
+        raise ValueError("PDF 文件夹现在不可用：%s（外置硬盘或网络盘没有连接？）" % PDF_DIR)
+    if not 0 < length <= MAX_PDF:
+        raise ValueError("文件为空或超过 500 MB")
+    base = os.path.splitext(os.path.basename(str(filename or "")))[0]
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", key or base).strip("_.")[:120] or "paper"
+    sub = (IMPORT_SUB + "/") if IMPORT_SUB else ""
+    folder = safe_path(sub or ".")
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".import-", suffix=".part", dir=folder)
+    digest, got = hashlib.sha256(), 0
+    try:
+        with os.fdopen(fd, "wb") as f:
+            while got < length:
+                chunk = stream.read(min(1 << 20, length - got))
+                if not chunk:
+                    raise ValueError("文件没有传完整")
+                if got == 0 and b"%PDF-" not in chunk[:1024]:
+                    raise ValueError("这不是 PDF 文件")
+                f.write(chunk); digest.update(chunk); got += len(chunk)
+            f.flush(); os.fsync(f.fileno())
+        # The HTTP server handles requests concurrently. Serialize the choice
+        # and rename so simultaneous imports cannot overwrite each other.
+        with PDF_IMPORT_LOCK:
+            for n in range(1, 100):
+                rel = sub + stem + ("" if n == 1 else "-%d" % n) + ".pdf"
+                dest = safe_path(rel)
+                if not os.path.exists(dest):
+                    os.replace(tmp, dest)
+                    return rel, True
+                if os.path.getsize(dest) == got and file_sha256(dest) == digest.hexdigest():
+                    os.remove(tmp)
+                    return rel, False
+        raise ValueError("同名文件太多：%s" % stem)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def arxiv_pdf(eprint, key):
@@ -865,6 +1013,8 @@ def arxiv_pdf(eprint, key):
     dest = safe_path(rel)
     if os.path.exists(dest):
         return rel, False
+    if not os.path.isdir(PDF_DIR):
+        raise ValueError("PDF 文件夹现在不可用：%s（外置硬盘或网络盘没有连接？）" % PDF_DIR)
     with ARX_LOCK:  # arXiv asks automated downloads to stay slow
         wait = 3.0 - (time.time() - ARX_LAST[0])
         if wait > 0:
@@ -919,7 +1069,7 @@ button{border:0;background:#2383e2;color:#fff;cursor:pointer}p{color:#e03e3e;min
 const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json','X-Litlib':'1'},body:JSON.stringify({password:document.getElementById('pw').value})});
 if(r.ok)location.href='/';else document.getElementById('m').textContent='密码不对';});</script></body></html>"""
 
-CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
@@ -1032,7 +1182,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/fs/list":
                 return self.json(fs_list((qs.get("path") or [""])[0]))
             if path == "/api/info":
-                return self.json({"version": VERSION, "data": DATA_DIR, "homeData": HOME_DATA, "dataMissing": DATA_MISSING, "pdfDir": PDF_DIR, "pdfDirExists": os.path.isdir(PDF_DIR),
+                return self.json({"version": VERSION, "data": DATA_DIR, "homeData": HOME_DATA, "dataMissing": DATA_MISSING, "portable": PORTABLE, "pdfDir": PDF_DIR, "pdfDirExists": os.path.isdir(PDF_DIR),
                                   "arxivSubdir": ARXIV_SUB, "auth": bool(TOKEN), "counts": self.store.count(), "rev": self.store.rev()})
             if path == "/api/export":
                 docs, rev = self.store.all()
@@ -1131,6 +1281,18 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("条目 ID 不合法")
                 rev, doc = self.store.append("papers", did, self.body() or {})
                 return self.json({"rev": rev, "doc": doc})
+            if path == "/api/pdf-upload":
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                if "application/pdf" not in (self.headers.get("Content-Type") or ""):
+                    self.close_connection = True
+                    raise ValueError("需要 PDF 文件")
+                try:
+                    rel, created = import_pdf(self.rfile, int(self.headers.get("Content-Length") or 0),
+                                              (qs.get("key") or [""])[0], (qs.get("name") or [""])[0])
+                except Exception:
+                    self.close_connection = True   # the rest of the upload may still be unread
+                    raise
+                return self.json({"path": rel, "created": created})
             if path == "/api/arxiv-pdf":
                 body = self.body() or {}
                 rel, created = arxiv_pdf(str(body.get("eprint", "")), str(body.get("key", "")))
@@ -1406,7 +1568,7 @@ def main():
     if not is_loopback(HOST) and not TOKEN and env("LITLIB_ALLOW_NOAUTH") != "1":
         sys.exit("拒绝启动：监听 %s 时必须设置 LITLIB_TOKEN（密码）。只在可信网络里可以设 LITLIB_ALLOW_NOAUTH=1。" % HOST)
 
-    os.makedirs(PDF_DIR, exist_ok=True)
+    ensure_pdf_dir()
     Handler.store = store
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True

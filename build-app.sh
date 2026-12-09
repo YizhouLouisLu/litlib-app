@@ -14,9 +14,13 @@ APP="$WORK/文献库.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' app/Info.plist)
 
-echo "编译…"
-xcrun swiftc -target "$(uname -m)-apple-macosx${MIN_OS}" -O -parse-as-library \
-  -o "$APP/Contents/MacOS/LitLib" app/LitLib.swift app/GitHubUpdateChecker.swift -framework Cocoa -framework WebKit
+echo "编译（Apple 芯片和 Intel 通用）…"
+# a universal binary, so the same copy (e.g. on an external drive) opens on any Mac
+for arch in arm64 x86_64; do
+  xcrun swiftc -target "${arch}-apple-macosx${MIN_OS}" -O -parse-as-library \
+    -o "$WORK/LitLib-$arch" app/LitLib.swift app/GitHubUpdateChecker.swift -framework Cocoa -framework WebKit
+done
+lipo -create -output "$APP/Contents/MacOS/LitLib" "$WORK/LitLib-arm64" "$WORK/LitLib-x86_64"
 
 cp app/Info.plist "$APP/Contents/Info.plist"
 cp AGENTS.md "$APP/Contents/Resources/AGENTS.md"

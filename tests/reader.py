@@ -72,6 +72,11 @@ def main(backend):
                                    ('/static/pdfjs/wasm/openjpeg.wasm', 'wasm'), ('/static/reader.js', 'javascript')]:
                     st, ct, _ = raw(path)
                     assert st == 200 and kind in ct, (path, ct)
+                # scanned PDFs (CCITT/JBIG2, JPEG 2000) are decoded in WebAssembly: the page must allow it, with a JS fallback
+                with opener.open(Request(base + '/reader/x?id=p1'), timeout=5) as r:
+                    assert "'wasm-unsafe-eval'" in r.headers.get('Content-Security-Policy', ''), r.headers.get('Content-Security-Policy')
+                for path in ('/static/pdfjs/wasm/jbig2.wasm', '/static/pdfjs/wasm/jbig2_nowasm_fallback.js', '/static/pdfjs/wasm/openjpeg_nowasm_fallback.js'):
+                    assert raw(path)[0] == 200, path
                 api('/api/doc/papers/p1', dict(title='T', notes='', eqs=[], pdfPath='a.pdf'), 'PUT')
                 if os.environ.get('LITLIB_TEST_WEBKIT') == '1':
                     (root / 'pdfs').mkdir(exist_ok=True)

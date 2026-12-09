@@ -1,0 +1,51 @@
+name: macOS universal build and smoke tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['app/**', 'server/**', 'tests/**', 'build-app.sh', 'AGENTS.md', '.github/workflows/macos.yml']
+  pull_request:
+    paths: ['app/**', 'server/**', 'tests/**', 'build-app.sh', 'AGENTS.md', '.github/workflows/macos.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build universal app and test unpacked server
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./build-app.sh
+          app='build/文献库.app'
+          codesign --verify --deep --strict "$app"
+          archs=$(xcrun lipo -archs "$app/Contents/MacOS/LitLib")
+          [[ " $archs " == *' arm64 '* && " $archs " == *' x86_64 '* ]]
+          xcrun vtool -show-build "$app/Contents/MacOS/LitLib"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          mkdir -p dist
+          zip="dist/litlib-${version}-macos-universal.zip"
+          ditto -c -k --keepParent --norsrc "$app" "$zip"
+          unpack=$(mktemp -d)
+          ditto -x -k "$zip" "$unpack"
+          packed="$unpack/文献库.app"
+          codesign --verify --deep --strict "$packed"
+          backend="$packed/Contents/Resources/server/server.py"
+          /usr/bin/python3 tests/reader.py "$backend"
+          /usr/bin/python3 tests/agent.py "$backend"
+          /usr/bin/python3 tests/pdf_upload.py "$backend"
+          /usr/bin/python3 tests/portable_library.py "$backend"
+          /usr/bin/python3 tests/portable.py /usr/bin/python3 "$backend"
+          shasum -a 256 "$zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: litlib-macos-universal
+          path: dist/litlib-*-macos-universal.zip
+          if-no-files-found: error

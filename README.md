@@ -17,7 +17,17 @@ cd litlib-app
 open build
 ```
 
-把 `build/文献库.app` 拖入 `~/Applications` 即可。构建使用本机架构，部署目标为 macOS 12.0；本次只在 Apple Silicon 上验证，未在 Intel 或 macOS 12 实机验证。构建脚本不会安装应用或改动已有数据库。
+把 `build/文献库.app` 拖入 `~/Applications` 即可。构建包含 Apple Silicon 和 Intel 两种架构，部署目标为 macOS 12.0；本次只在 Apple Silicon 上验证，未在 Intel 或 macOS 12 实机验证。构建脚本不会安装应用或改动已有数据库。
+
+## 放在外置硬盘上（便携）
+
+把 `文献库.app` 和一个名为 `文献库数据` 的文件夹放在同一个文件夹里（例如外置硬盘上的 `文献库/`），任何一台 Mac 打开这份 app，用的都是那个文件夹里的数据库，不看这台 Mac 自己的设置。
+
+1. 把 `文献库.app` 复制到外置硬盘，例如 `/Volumes/硬盘名/文献库/`，然后从那里打开。
+2. 在文献页设置里点「数据文件夹 → 更改…」，在 app 旁边新建 `文献库数据` 文件夹，选「把现有数据移到这里」。文献库会复制数据库、核对条数，原库改名保留。
+3. 退出后再从硬盘打开，数据文件夹旁会显示「便携」。PDF 文件夹如果也在这块硬盘上，会按相对位置记在 `文献库数据/portable.json` 里，换一台 Mac 也找得到。
+
+每台 Mac 仍各自保留 AI 模型设置和日志；每天的备份写在 `文献库数据/backups/`，同时在这台 Mac 的 `~/Library/Application Support/litlib/backups/` 另存一份。别的 Mac 第一次打开时，需要已装 Xcode 命令行工具（`xcode-select --install`），并允许文献库访问可移除宗卷。推出硬盘前先退出文献库；不要让两台 Mac 同时打开同一份数据（例如通过网络共享这块硬盘）。
 
 ## 日常使用
 
@@ -43,6 +53,7 @@ open build
 - **跳转与回跳**：点文中的公式号、引用、章节或目录会跳过去，左下角出现「回到第 N 页」，可以连续回跳。鼠标停在这类链接上，会预览目标位置。
 - **阅读位置**：每篇记住上次读到的页和位置，存在本机数据库（`reading` 表，不进 JSON 备份），条目详情里显示「读到 n/m 页」。
 - **笔记**：笔记栏显示这篇的阅读状态、标签和笔记，可直接编辑。选中文字点「摘到笔记」，会追加为 `> 原文 [p.12]`；笔记里的 `[p.12]` 在阅读器和条目详情里都可点击，打开到那一页。若同一篇的笔记在别处改过，保存时会提示，不会悄悄覆盖。
+- **关联本地 PDF**：文献详情「本地 PDF」一栏的「选择文件…」可以从这台电脑选一个 PDF，也可以直接把 PDF 拖到打开的文献页上。文件会复制到 PDF 文件夹的 `imported/` 子文件夹，按 texkey 命名（没有 texkey 时用原文件名）并自动关联；同名但内容不同的文件另起编号，不会覆盖，内容相同的直接关联已有文件。原文件留在原处。
 - **方程卡**：选中公式点「建方程卡」，自动带上页码、arXiv 版本（从文件名推断）和同一行的式号，LaTeX 需要自己改写后保存，卡片出现在条目详情的方程卡里。
 
 ## 今日 arXiv 与 AI 模型（可选）
@@ -101,6 +112,8 @@ curl -fsS --max-time 35 http://127.0.0.1:8787/api/add \
 /usr/bin/python3 tests/smoke.py
 /usr/bin/python3 tests/feed_ai.py   # 每日 arXiv 与 AI 调用：离线，用假的 CLI
 /usr/bin/python3 tests/reader.py    # PDF 阅读器的服务端：页面、PDF.js 资源、阅读位置、摘录和方程卡
+/usr/bin/python3 tests/pdf_upload.py      # 从电脑选 PDF：复制到 PDF 文件夹、不覆盖、拒绝非 PDF
+/usr/bin/python3 tests/portable_library.py  # 便携模式：app 旁边的数据文件夹，两台 Mac 共用
 /usr/bin/python3 tests/agent.py     # 科研 Agent
 ```
 
