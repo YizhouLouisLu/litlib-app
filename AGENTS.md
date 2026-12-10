@@ -6,8 +6,8 @@ LitLib 是本机文献库。需要在**运行应用的同一台机器**上执行
 
 - 先取得用户授权再写入；仅按要求读、添加和归类。不要代替用户批量删除、覆盖、导出或上传数据库，也不要默认发送论文 PDF、笔记、未发表稿件、令牌或本地路径。
 - 添加前先确认连到预期的库。应用有时会接入已占用 8787 端口的另一个 LitLib 实例。读取 `GET /api/info` 可在本机检查 `version`、`auth` 和数据目录；不要把其中的路径复制到外部服务。不要用全库导出来做健康检查。
-- 用 arXiv、DOI、INSPIRE 文献链接或可识别的 INSPIRE texkey。添加会向 INSPIRE 发送相应查询并保存书目信息，不会自动下载 PDF，也不等于论文已读或已验证。不要凭猜测构造标识符。
-- 项目必须已存在。优先用项目 ID；没有明确项目时省略 `project`。没有明确阅读深度时省略 `depth`，新增默认 `unread`，更新时保留原深度。
+- 用 arXiv、DOI、INSPIRE 文献链接或可识别的 INSPIRE texkey。添加会向 INSPIRE 发送相应查询并保存书目信息；新条目可能依据设置自动下载 arXiv PDF。添加不等于论文已读或已验证。不要凭猜测构造标识符。
+- 项目必须已存在。优先用项目 ID；没有明确项目时省略 `project`。文献库不记录阅读状态。
 
 ## HTTP：应用已打开
 
@@ -31,11 +31,11 @@ curl -fsS --max-time 35 "$BASE/api/add" \
 | --- | --- |
 | `ids` | 必填。建议传 JSON 字符串数组，每次最多 50 个；批量请求要留出更长的超时。 |
 | `project` | 可选。已存在的项目 ID 或名称。例如 `"project":"my-project"`。 |
-| `depth` | 可选。`unread`、`abstract`、`read`、`eqcheck` 或 `rederived`；仅在用户明确指定时设置。 |
 
-- 未配置令牌时，写请求加 `X-Litlib: 1`。**这不是身份验证**。若这台机上的实例已启用 `LITLIB_TOKEN`，从本机安全配置读取，并向请求加 `Authorization: Bearer <token>`；有效 Bearer 本身也满足写请求头检查。不要把令牌贴进聊天、源码或日志。
+- 未配置令牌时，写请求加 `X-Litlib: 1`。**这不是身份验证**。若这台机上的实例已启用 `LITLIB_TOKEN`，从本机安全配置读取，并在请求的 Authorization 头中使用 Bearer 令牌；Bearer 本身也满足写请求头检查。不要把令牌贴进聊天、源码或日志。
 - 成功响应是 `{"results":[...]}`。逐条检查 `status`：`added` / `updated` 表示已写入，`unrecognized` / `not_found` / `error` 表示该条未成功。HTTP 200 可能含部分失败；用 `input`、`key`、`title` 及可能出现的 `note` 核对，不要只凭 HTTP 状态报告完成。
 - `401` 优先检查鉴权；`403` 优先检查写请求头；`400` 检查参数及项目是否存在。超时后，先确认记录是否已写入再决定是否重试。重复添加已有条目会更新书目信息，不是只读查询。
+- 新加的条目如果有 arXiv 号，且用户没有在文献页关掉「自动下载 PDF」，会在后台排队下载 PDF，结果里 `pdfQueued: true`；排队进度见 `GET /api/pdf-queue`。用户要求「不下载 PDF」时，添加前先说明这个设置，不要替用户改。
 - 只在用户授权读取整个库时才用 `GET /api/all`（按集合返回记录，含 `rev`）；不要把原始结果当作可公开内容。日常心跳只用 `/api/rev`。
 
 ## 每日 arXiv：应用已打开
@@ -51,7 +51,7 @@ curl -fsS "$BASE/api/feed/state" -H 'Content-Type: application/json' -H 'X-Litli
 
 - `GET /api/feed` 返回 `days`（每天的篇数）、`items` 和 `status`。每条有 `tier`（`lib` 库内论文更新、`must` 关注作者、`cite` 库内引用推荐、`rel` 相关、`rest` 其余）、`reasons`（推荐理由）、`extra.tags` / `extra.projects`（本机建议）以及可选的 `ai`。待处理列表每天最多 20 条 `cite`，按 `cites`（已识别的不同库内被引论文标识）的长度降序，同数按相关度分数排序。
 - `state` 只能是 `later`、`dismissed` 或空字符串（移回待处理）。“不相关”会让以后相似的论文排得靠后。
-- `accept` 先查 INSPIRE；INSPIRE 还没收录时用 arXiv 信息建临时条目（`status: provisional`），之后自动补全。不会下载 PDF。
+- `accept` 先查 INSPIRE；INSPIRE 还没收录时用 arXiv 信息建临时条目（`status: provisional`），之后自动补全。新条目可能依据设置自动下载 arXiv PDF。
 - 不要替用户修改订阅设置（`/api/feed/settings`）。`/api/ai/*` 只供应用自己的页面使用（需要应用启动时注入的口令，或 `LITLIB_TOKEN`）；不要读取或设置模型、key 和调用记录。
 
 ## App 内的科研 Agent
@@ -85,4 +85,4 @@ $env:LITLIB_DATA = Join-Path $env:LOCALAPPDATA 'LitLib'
 
 ## 给 AI 的示例任务
 
-> 在这台 Mac 的 LitLib 中添加 arXiv:1602.03837。不指定项目，不下载 PDF，不更改阅读深度。先检查本地服务是否在线，然后调用 `/api/add`，只报告实际返回的题名与写入结果。
+> 在这台 Mac 的 LitLib 中添加 arXiv:1602.03837，不指定项目。先检查本地服务是否在线，告知我自动下载 PDF 的行为，然后调用 `/api/add`，只报告实际返回的题名与写入结果。

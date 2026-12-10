@@ -19,11 +19,11 @@ Command line:
   python3 server.py                     run the server
   python3 server.py --export FILE.json  write every document to a JSON file
   python3 server.py --import FILE.json  merge documents from a JSON file (same format)
-  python3 server.py --add ID [ID ...] [--project P] [--depth D] [--json]
+  python3 server.py --add ID [ID ...] [--project P] [--json]
                                         add papers from INSPIRE by arXiv number, DOI, texkey or INSPIRE link
   python3 server.py --projects          list project ids and names
 
-HTTP for agents: POST /api/add {"ids": [...], "project": "...", "depth": "..."}.
+HTTP for agents: POST /api/add {"ids": [...], "project": "..."}.
 Send "X-Litlib: 1", or "Authorization: Bearer <LITLIB_TOKEN>" when a password is set.
 """
 import argparse
@@ -193,6 +193,18 @@ def merge(a, b):
     return a
 
 
+COL_NAMES = {"papers": "文献", "projects": "项目", "claims": "结论", "subs": "投稿", "equations": "方程", "manuscripts": "稿件",
+             "conventions": "约定", "meta": "设置", "arxiv": "arXiv 条目"}
+JOURNAL_KEEP = 300
+
+
+def describe_change(x):
+    d = x.get("after") or x.get("before") or {}
+    name = d.get("key") or d.get("short") or d.get("name") or d.get("title") or d.get("label") or x["id"]
+    verb = "新建" if x.get("before") is None else "删除" if x.get("after") is None else "修改"
+    return "%s%s %s" % (verb, COL_NAMES.get(x["col"], x["col"]), str(name)[:80])
+
+
 class Store:
     def __init__(self, path):
         self.path = path
@@ -213,6 +225,9 @@ class Store:
         AGENT.ensure_tables(self.con)
         # where each PDF was last read; kept apart from docs so scrolling does not bump the library revision
         self.con.execute("CREATE TABLE IF NOT EXISTS reading(id TEXT PRIMARY KEY, data TEXT NOT NULL, updated REAL NOT NULL)")
+        # recent batch changes and deletions, each undoable on its own (see journal_add / undo)
+        self.con.execute("CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL NOT NULL, label TEXT NOT NULL,"
+                         " changes TEXT NOT NULL, undone REAL)")
         self.con.commit()
 
     def _rev(self):
@@ -256,11 +271,113 @@ class Store:
                              (json.dumps(data, ensure_ascii=False), time.time(), col, did))
             return self._commit()
 
-    def delete(self, col, did):
+    def delete(self, col, did, with_journal=False):
         with self.lock:
             self.check_writable()
+            row = self.con.execute("SELECT data FROM docs WHERE col = ? AND id = ?", (col, did)).fetchone()
             self.con.execute("DELETE FROM docs WHERE col = ? AND id = ?", (col, did))
-            return self._commit()
+            jid = None
+            if row:
+                d = json.loads(row[0])
+                name = d.get("key") or d.get("short") or d.get("name") or d.get("title") or d.get("label") or did
+                jid = self.journal_add("删除%s「%s」" % (COL_NAMES.get(col, col), str(name)[:60]), [{"col": col, "id": did, "before": d, "after": None}])
+            rev = self._commit()
+            return (rev, jid) if with_journal else rev
+
+    def retag(self, froms, to):
+        """Rename (one tag), merge (several tags into one) or delete (to == "") tags on every paper, as one undoable change."""
+        froms = [t for t in dict.fromkeys(str(x).strip() for x in froms) if t]
+        to = str(to or "").strip()
+        if not froms:
+            raise ValueError("没有选标签")
+        if re.search(r"[,，;；]", to) or len(to) > 80:
+            raise ValueError("新标签名不能含逗号或分号，且不超过 80 字")
+        drop = set(froms)
+        with self.lock:
+            self.check_writable()
+            changes = []
+            for did, data in self.con.execute("SELECT id, data FROM docs WHERE col = 'papers'").fetchall():
+                d = json.loads(data)
+                tags = [t.strip() for t in re.split(r"[,，;；]", str(d.get("tags") or "")) if t.strip()]
+                if not drop.intersection(tags):
+                    continue
+                new = []
+                for t in tags:
+                    t = to if t in drop else t
+                    if t and t not in new:
+                        new.append(t)
+                nd = dict(d, tags=", ".join(new))
+                self.con.execute("UPDATE docs SET data = ?, updated = ? WHERE col = 'papers' AND id = ?",
+                                 (json.dumps(nd, ensure_ascii=False), time.time(), did))
+                changes.append({"col": "papers", "id": did, "before": d, "after": nd})
+            if not changes:
+                return {"rev": self._rev(), "journal": None, "changed": 0}
+            names = "、".join("「%s」" % t for t in froms[:4]) + ("等 %d 个标签" % len(froms) if len(froms) > 4 else "")
+            label = ("删除标签%s" % names if not to else
+                     "标签%s改名为「%s」" % (names, to) if len(froms) == 1 else "合并标签%s为「%s」" % (names, to))
+            jid = self.journal_add("%s（%d 篇）" % (label, len(changes)), changes)
+            return {"rev": self._commit(), "journal": jid, "changed": len(changes)}
+
+    # ---------- journal: undo a batch change or a deletion ----------
+    def journal_add(self, label, changes):
+        """Record changes ({col, id, before, after}; None = absent) inside the caller's transaction. Returns the entry id."""
+        if not changes:
+            return None
+        cur = self.con.execute("INSERT INTO journal(t, label, changes) VALUES(?, ?, ?)",
+                               (time.time(), label[:200], json.dumps(changes, ensure_ascii=False)))
+        self.con.execute("DELETE FROM journal WHERE id <= ?", (cur.lastrowid - JOURNAL_KEEP,))
+        return cur.lastrowid
+
+    def journal(self, limit=60):
+        with self.lock:
+            rows = self.con.execute("SELECT id, t, label, changes, undone FROM journal ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        out = []
+        for jid, t, label, ch, undone in rows:
+            ch = json.loads(ch)
+            out.append({"id": jid, "t": t, "label": label, "n": len(ch), "undone": undone,
+                        "items": [describe_change(c) for c in ch[:8]]})
+        return out
+
+    def undo(self, jid):
+        """Put back what an entry changed. Items edited again since then are left alone and reported."""
+        with self.lock:
+            self.check_writable()
+            row = self.con.execute("SELECT changes, undone, label FROM journal WHERE id = ?", (jid,)).fetchone()
+            if not row:
+                raise KeyError(jid)
+            if row[1]:
+                raise ValueError("这条改动已经撤销过了")
+            changes, restored, skipped = json.loads(row[0]), 0, []
+            c = self.con
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                for x in reversed(changes):
+                    col, did = x["col"], x["id"]
+                    if col == "arxiv":
+                        cur = c.execute("SELECT state FROM feed WHERE id = ?", (did,)).fetchone()
+                        if cur and cur[0] == (x["after"] or {}).get("state"):
+                            c.execute("UPDATE feed SET state = ? WHERE id = ?", ((x["before"] or {}).get("state", ""), did))
+                            restored += 1
+                        else:
+                            skipped.append(describe_change(x))
+                        continue
+                    cur = c.execute("SELECT data FROM docs WHERE col = ? AND id = ?", (col, did)).fetchone()
+                    if (json.loads(cur[0]) if cur else None) != x["after"]:
+                        skipped.append(describe_change(x))
+                        continue
+                    if x["before"] is None:
+                        c.execute("DELETE FROM docs WHERE col = ? AND id = ?", (col, did))
+                    else:
+                        c.execute("INSERT OR REPLACE INTO docs VALUES (?, ?, ?, ?)", (col, did, json.dumps(x["before"], ensure_ascii=False), time.time()))
+                    restored += 1
+                c.execute("UPDATE journal SET undone = ? WHERE id = ?", (time.time(), jid))
+                rev = self._commit()
+            except BaseException:
+                c.rollback()
+                raise
+        if any(x["col"] == "arxiv" for x in changes):
+            FEED.bump()
+        return {"rev": rev, "restored": restored, "skipped": skipped, "label": row[2]}
 
     def import_docs(self, docs):
         n = 0
@@ -424,7 +541,6 @@ def inspire(q):
 
 
 # ---------- BibTeX and identifiers (mirrors the page's JavaScript) ----------
-DEPTHS = ("unread", "abstract", "read", "eqcheck", "rederived")
 ACC = {'"': "\u0308", "'": "\u0301", "`": "\u0300", "^": "\u0302", "~": "\u0303", "=": "\u0304", ".": "\u0307",
        "c": "\u0327", "v": "\u030C", "u": "\u0306", "H": "\u030B", "k": "\u0328"}
 
@@ -583,7 +699,7 @@ def find_project(docs, project):
     raise ValueError("没有这个项目：%s。现有项目：%s" % (project, "；".join("%s（id: %s）" % (p.get("name"), p.get("id")) for p in plist) or "无"))
 
 
-def upsert(store, docs, e, pid, depth):
+def upsert(store, docs, e, pid):
     f, did = e["f"], id_of(e["key"])
     ex = docs["papers"].get(did)
     jr = clean(f.get("journal", ""))
@@ -603,26 +719,22 @@ def upsert(store, docs, e, pid, depth):
             meta["pub"] = "published"
         if pid and pid not in (ex.get("projects") or []):
             meta["projects"] = list(ex.get("projects") or []) + [pid]
-        if depth:
-            meta["depth"] = depth
         store.patch("papers", did, meta)
         merge(ex, meta)
         return "updated"
     doc = {"bibtex": "", "checked": ""}
     doc.update(meta)
-    doc.update({"pub": "published" if f.get("journal") else "arxiv", "depth": depth or "unread", "projects": [pid] if pid else [],
+    doc.update({"pub": "published" if f.get("journal") else "arxiv", "projects": [pid] if pid else [],
                 "tags": "", "drive": "", "skeleton": {}, "conv": {}, "eqs": [], "notes": "", "rel": [], "added": int(time.time() * 1000)})
     store.put("papers", did, doc)
     docs["papers"][did] = doc
     return "added"
 
 
-def add_papers(store, ids, project=None, depth=None):
+def add_papers(store, ids, project=None):
     """Look each identifier up on INSPIRE and add or update it. Returns one result per identifier."""
     docs, _ = store.all()
     pid = find_project(docs, project) if project else None
-    if depth and depth not in DEPTHS:
-        raise ValueError("阅读深度只能是：" + ", ".join(DEPTHS))
     results = []
     for raw in ids:
         raw = str(raw).strip()
@@ -641,8 +753,10 @@ def add_papers(store, ids, project=None, depth=None):
             results.append({"input": raw, "status": "not_found"})
         else:
             e = es[0]
-            status = upsert(store, docs, e, pid, depth)
+            status = upsert(store, docs, e, pid)
             r = {"input": raw, "status": status, "key": e["key"], "title": clean(e["f"].get("title"))}
+            if status == "added" and autopdf_enabled(store):
+                r["pdfQueued"] = pdf_queue(store, [id_of(e["key"])]) > 0
             if len(es) > 1:
                 r["note"] = "INSPIRE 返回多条匹配，取第一条"
             results.append(r)
@@ -651,7 +765,6 @@ def add_papers(store, ids, project=None, depth=None):
 
 
 # ---------- one-time import of the 科研项目台 (claude.ai) export ----------
-READ_TO_DEPTH = {"": None, "unread": "unread", "abstract": "abstract", "read": "read"}
 
 
 def norm_eprint(e):
@@ -660,7 +773,7 @@ def norm_eprint(e):
 
 def blank_paper(key):
     return {"key": key, "title": "", "authors": "", "year": "", "eprint": "", "doi": "", "journal": "", "bibtex": "", "checked": "",
-            "pub": "arxiv", "depth": "unread", "projects": [], "tags": "", "drive": "", "skeleton": {}, "conv": {}, "eqs": [],
+            "pub": "arxiv", "projects": [], "tags": "", "drive": "", "skeleton": {}, "conv": {}, "eqs": [],
             "notes": "", "rel": [], "added": int(time.time() * 1000)}
 
 
@@ -765,9 +878,6 @@ def import_board(store, S, lookup=True):
         pr = list(dict.fromkeys(list(pa.get("projects") or []) + [x for x in (r.get("projects") or []) if x in board_ids]))
         if pr != (pa.get("projects") or []):
             ch["projects"] = pr
-        dp = READ_TO_DEPTH.get(r.get("read") or "")
-        if dp and (pa.get("depth") or "unread") == "unread" and dp != "unread":
-            ch["depth"] = dp
         if r.get("bib") == "checked" and not pa.get("checked") and not key.startswith("ref-") and key:
             ch["checked"] = str(r.get("updatedAt") or "")[:10]
         if r.get("bib") == "mismatch":
@@ -1033,6 +1143,74 @@ def arxiv_pdf(eprint, key):
     return rel, True
 
 
+# ---------- automatic arXiv PDF download for newly added papers (one background worker, arXiv-paced) ----------
+PDFQ = {"q": [], "busy": None, "done": 0, "failed": [], "cv": threading.Condition(), "thread": None}
+
+
+def autopdf_enabled(store):
+    try:
+        with store.lock:
+            row = store.con.execute("SELECT data FROM docs WHERE col = 'meta' AND id = 'prefs'").fetchone()
+        return bool(json.loads(row[0]).get("autoPdf", True)) if row else True
+    except Exception:
+        return True
+
+
+def pdf_queue(store, ids):
+    """Queue papers that have an arXiv number and no PDF yet. Returns how many were queued."""
+    n = 0
+    with PDFQ["cv"]:
+        for did in ids:
+            if not isinstance(did, str) or not ID_RE.match(did) or did in PDFQ["q"] or did == PDFQ["busy"]:
+                continue
+            with store.lock:
+                row = store.con.execute("SELECT data FROM docs WHERE col = 'papers' AND id = ?", (did,)).fetchone()
+            if not row:
+                continue
+            d = json.loads(row[0])
+            if d.get("pdfPath") or not ARXIV_RE.match(str(d.get("eprint") or "").strip()):
+                continue
+            PDFQ["q"].append(did)
+            n += 1
+        if n and not (PDFQ["thread"] and PDFQ["thread"].is_alive()):
+            PDFQ["thread"] = threading.Thread(target=pdf_worker, args=(store,), daemon=True, name="litlib-pdf-queue")
+            PDFQ["thread"].start()
+        PDFQ["cv"].notify()
+    return n
+
+
+def pdf_worker(store):
+    while True:
+        with PDFQ["cv"]:
+            if not PDFQ["q"]:
+                PDFQ["busy"] = None
+                if not PDFQ["cv"].wait(timeout=60) and not PDFQ["q"]:
+                    PDFQ["thread"] = None
+                    return
+                continue
+            did = PDFQ["q"].pop(0)
+            PDFQ["busy"] = did
+        try:
+            with store.lock:
+                row = store.con.execute("SELECT data FROM docs WHERE col = 'papers' AND id = ?", (did,)).fetchone()
+            d = json.loads(row[0]) if row else None
+            if d and not d.get("pdfPath"):
+                rel, _ = arxiv_pdf(str(d.get("eprint") or ""), d.get("key") or did)
+                with store.lock:
+                    row = store.con.execute("SELECT data FROM docs WHERE col = 'papers' AND id = ?", (did,)).fetchone()
+                if row and not json.loads(row[0]).get("pdfPath"):
+                    store.patch("papers", did, {"pdfPath": rel})
+                PDFQ["done"] += 1
+        except Exception as e:
+            log("auto PDF %s failed: %r" % (did, e))
+            PDFQ["failed"] = (PDFQ["failed"] + [{"id": did, "error": str(e)[:200]}])[-20:]
+
+
+def pdf_queue_status():
+    with PDFQ["cv"]:
+        return {"pending": len(PDFQ["q"]) + (1 if PDFQ["busy"] else 0), "current": PDFQ["busy"], "done": PDFQ["done"], "failed": PDFQ["failed"][-5:]}
+
+
 def find_pdfs(terms, limit=30, tmax=20.0):
     pats = ["*%s*" % t.lower() for t in terms]
     res, t0 = [], time.time()
@@ -1161,6 +1339,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"doc": doc, "rev": rev})
             if path == "/api/reading":
                 return self.json({"reading": self.store.reading()})
+            if path == "/api/pdf-queue":
+                return self.json(pdf_queue_status())
+            if path == "/api/journal":
+                return self.json({"journal": self.store.journal()})
             if path.startswith("/api/reading/"):
                 did = urllib.parse.unquote(path[len("/api/reading/"):])
                 if not ID_RE.match(did):
@@ -1258,7 +1440,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("ids 不能为空")
                 if len(ids) > 50:
                     raise ValueError("一次最多 50 个")
-                return self.json({"results": add_papers(self.store, ids, body.get("project") or None, body.get("depth") or None)})
+                return self.json({"results": add_papers(self.store, ids, body.get("project") or None)})
             if path == "/api/settings/pdf":
                 return self.json(set_pdf_dir((self.body() or {}).get("path")))
             if path == "/api/settings/data":
@@ -1275,6 +1457,19 @@ class Handler(BaseHTTPRequestHandler):
                 if not ID_RE.match(did):
                     raise ValueError("条目 ID 不合法")
                 return self.json({"reading": self.store.set_reading(did, self.body() or {})})
+            if path == "/api/pdf-queue":
+                b = self.body() or {}
+                ids = b.get("ids") or []
+                if not isinstance(ids, list) or len(ids) > 500:
+                    raise ValueError("ids 需要是不超过 500 个的列表")
+                return self.json({"queued": pdf_queue(self.store, ids), **pdf_queue_status()})
+            if path == "/api/tags/retag":
+                b = self.body() or {}
+                return self.json(self.store.retag(b.get("from") or [], b.get("to") or ""))
+            m = re.match(r"^/api/journal/(\d+)/undo$", path)
+            if m:
+                self.body()  # drain the request body so a kept-alive connection stays in sync
+                return self.json(self.store.undo(int(m.group(1))))
             if path.startswith("/api/paper-append/"):
                 did = urllib.parse.unquote(path[len("/api/paper-append/"):])
                 if not ID_RE.match(did):
@@ -1353,7 +1548,7 @@ class Handler(BaseHTTPRequestHandler):
         if op == "seen":
             return self.json(FEED.mark_seen(str(b.get("day", ""))))
         if op == "accept":
-            return self.json(FEED.accept(str(b.get("id", "")), b.get("project") or None, b.get("tags") or [], b.get("depth") or None))
+            return self.json(FEED.accept(str(b.get("id", "")), b.get("project") or None, b.get("tags") or []))
         if op in ("ai-rank", "ai-brief"):
             if not self.ai_ok():
                 return self.error(403, "只能从文献库应用里调用模型")
@@ -1430,7 +1625,21 @@ class Handler(BaseHTTPRequestHandler):
         self.mutate(fn)
 
     def do_DELETE(self):
-        self.mutate(lambda col, did: self.store.delete(col, did))
+        try:
+            if not self.authed():
+                return self.error(401, "需要登录")
+            if not self.csrf_ok():
+                return self.error(403, "缺少请求头")
+            col, did = self.doc_route()
+            rev, jid = self.store.delete(col, did, with_journal=True)
+            return self.json({"rev": rev, "journal": jid})
+        except LookupError:
+            return self.error(404, "没有这个地址")
+        except ValueError as e:
+            return self.error(400, str(e))
+        except Exception as e:
+            log("%s %s failed: %r" % (self.command, self.path, e))
+            return self.error(500, str(e))
 
     # ---------- files ----------
     def static(self, rel):
@@ -1506,7 +1715,7 @@ def main():
     ap.add_argument("--export", metavar="FILE", help="write all documents to a JSON file")
     ap.add_argument("--add", nargs="+", metavar="ID", help="add papers from INSPIRE (arXiv number, DOI, texkey or INSPIRE link)")
     ap.add_argument("--project", help="with --add: project id or name")
-    ap.add_argument("--depth", choices=DEPTHS, help="with --add: reading depth")
+    ap.add_argument("--depth", help=argparse.SUPPRESS)   # reading status was removed; accepted and ignored
     ap.add_argument("--json", action="store_true", help="with --add or --projects: print JSON")
     ap.add_argument("--projects", action="store_true", help="list projects")
     ap.add_argument("--import-board", metavar="FILE", help="merge a 科研项目台 JSON export (projects, claims, references, ...)")
@@ -1546,7 +1755,7 @@ def main():
         return
     if args.add:
         try:
-            res = add_papers(store, args.add, args.project, args.depth)
+            res = add_papers(store, args.add, args.project)
         except ValueError as e:
             sys.exit(str(e))
         if args.json:

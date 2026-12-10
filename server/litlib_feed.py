@@ -880,13 +880,13 @@ def get_item(aid):
     return row_dict(row)
 
 
-def accept(aid, project=None, tags=None, depth=None):
+def accept(aid, project=None, tags=None):
     """Take a feed paper into the library: INSPIRE record if INSPIRE knows it already, otherwise a provisional
     entry from the arXiv metadata that is completed from INSPIRE on a later refresh."""
     it = get_item(aid)
     store = S.Handler.store
     tags = [t for t in (tags or []) if isinstance(t, str) and t.strip()][:12]
-    res = S.add_papers(store, [aid], project or None, depth or None)[0]
+    res = S.add_papers(store, [aid], project or None)[0]
     docs, _ = store.all()
     if res["status"] in ("added", "updated"):
         did = S.id_of(res["key"])
@@ -898,8 +898,10 @@ def accept(aid, project=None, tags=None, depth=None):
             d = S.blank_paper("arXiv:" + aid)
             d.update({"title": it["title"], "authors": S.fmt_authors(" and ".join(names[:30]) + (" and others" if len(names) > 30 else "")),
                       "year": ("20" + aid[:2]) if re.match(r"^\d{4}\.", aid) else "", "eprint": aid, "pub": "arxiv",
-                      "projects": [pid] if pid else [], "depth": depth or "unread", "provisional": True, "abstract": it["abstract"][:4000]})
+                      "projects": [pid] if pid else [], "provisional": True, "abstract": it["abstract"][:4000]})
             store.put("papers", did, d)
+            if S.autopdf_enabled(store):
+                S.pdf_queue(store, [did])
         res = {"input": aid, "status": "provisional", "key": "arXiv:" + aid, "title": it["title"],
                "note": "INSPIRE 还没有收录，先用 arXiv 信息建了条目，之后自动补全"}
         docs, _ = store.all()

@@ -21,7 +21,7 @@ INTEGER_FIELDS = {'added', 'order', 'progress', 'rating'}
 LIST_FIELDS = {'projects', 'rel', 'eqs', 'next', 'milestones', 'refs', 'tasks', 'sections', 'checks'}
 OBJECT_FIELDS = {'skeleton', 'conv', 'fields'}
 PRIVATE_FIELDS = ('notes', 'note', 'text', 'statement', 'goal', 'conv', 'eqs', 'skeleton', 'next', 'milestones')
-SUMMARY_FIELDS = ('key', 'title', 'name', 'short', 'authors', 'year', 'eprint', 'doi', 'tags', 'state', 'depth',
+SUMMARY_FIELDS = ('key', 'title', 'name', 'short', 'authors', 'year', 'eprint', 'doi', 'tags', 'state',
                   'project', 'projects', 'stage', 'status', 'kind', 'pub', 'eqstatus', 'level', 'topic', 'convstatus',
                   'venue', 'version', 'label', 'cats', 'abstract')
 PROJECT_STAGES: Dict[str, str] = {'构思': 'idea', '推导': 'derive', '写作': 'write', '内部审阅': 'review',
@@ -103,8 +103,8 @@ def typed(data, before, names):
             list if k in LIST_FIELDS else dict if k in OBJECT_FIELDS else (int, float) if k in INTEGER_FIELDS else None)
         if expected and not isinstance(v, expected):
             raise ValueError('字段 %s 的数据类型与文献库不符' % k)
-        if k == 'depth' and v not in S.DEPTHS:
-            raise ValueError('阅读状态不合法')
+        if k == 'depth':
+            raise ValueError('文献库已经不再记录阅读状态')
         if k == 'projects' and (not isinstance(v, list) or any(not isinstance(p, str) or p not in names for p in v)):
             raise ValueError('引用的项目不存在')
         if k == 'project' and v and (not isinstance(v, str) or v not in names):
@@ -137,11 +137,6 @@ def explicit(message, docs, project=''):
     m = re.fullmatch(r'(?:收入文献库|收录)\s+(?:arXiv:)?(\S+)', message, re.I)
     if m and valid_id(S.norm_eprint(m[1]), 'arxiv'):
         return action('accept', 'arxiv', S.norm_eprint(m[1]), {})
-    m = re.fullmatch(r'(?:把|将)\s*(.+?)\s*(?:标为|标记为)\s*(已读|未读|读过摘要|已核查公式|已复现)', message)
-    if m:
-        did = exact(docs, 'papers', m[1].strip(' 「」“”'))
-        if did:
-            return action('patch', 'papers', did, {'depth': {'已读': 'read', '未读': 'unread', '读过摘要': 'abstract', '已核查公式': 'eqcheck', '已复现': 'rederived'}[m[2]]})
     m = re.fullmatch(r'给\s*(.+?)\s*(?:加|添加)标签\s*「([^「」\n]{1,100})」', message)
     if m:
         did = exact(docs, 'papers', m[1].strip(' 「」“”'))
@@ -342,13 +337,18 @@ def apply(store, changes, rev):
                     c.execute('DELETE FROM docs WHERE col=? AND id=?', (col, did))
                 else:
                     c.execute('INSERT OR REPLACE INTO docs VALUES (?, ?, ?, ?)', (col, did, encode(doc), time.time()))
+            names = [x.get('label') or x['id'] for x in changes]
+            jid = store.journal_add('Agent：%d 项（%s%s）' % (len(changes), '、'.join(map(str, names[:3])), ' 等' if len(names) > 3 else ''),
+                                    [{'col': x['collection'], 'id': x['id'],
+                                      'before': {'state': x['before']['state']} if x['collection'] == 'arxiv' else x['before'],
+                                      'after': {'state': x['after']['state']} if x['collection'] == 'arxiv' else x['after']} for x in changes])
             new_rev = store._commit()
         except BaseException:
             c.rollback()
             raise
     if any(x['collection'] == 'arxiv' for x in changes):
         FEED.bump()
-    return {'applied': len(changes), 'rev': new_rev, 'reply': '已执行 %d 项改动。' % len(changes)}
+    return {'applied': len(changes), 'rev': new_rev, 'journal': jid, 'reply': '已执行 %d 项改动。' % len(changes)}
 
 
 def display(changes):
@@ -449,13 +449,13 @@ def small(v, lim=420, field=''):
 
 
 # ---------- local tools the model can call: they run over the whole library, not a page of it ----------
-COMPACT = {'papers': ('key', 'title', 'year', 'authors', 'tags', 'depth', 'projects', 'eprint', 'pending'),
+COMPACT = {'papers': ('key', 'title', 'year', 'authors', 'tags', 'projects', 'eprint', 'pending'),
            'projects': ('name', 'short', 'stage', 'status'), 'claims': ('project', 'status', 'level'),
            'subs': ('name', 'project', 'status'), 'equations': ('label', 'project', 'eqstatus'),
            'manuscripts': ('name', 'title', 'venue', 'status', 'missing_cites'), 'conventions': ('topic', 'convstatus'),
            'arxiv': ('title', 'authors', 'tier', 'state', 'day')}
 ARXIV_RE = re.compile(r'^(\d{4}\.\d{4,5}|[a-z][a-z.-]*(\.[A-Z]{2})?/\d{7})(v\d+)?$')
-QUEUE = {'inbox': '收件箱（未归入项目）', 'unchecked': '未核对 INSPIRE', 'unread': '项目内待读', 'nopdf': '有 arXiv 号但缺本地 PDF'}
+QUEUE = {'inbox': '收件箱（未归入项目）', 'unchecked': '未核对 INSPIRE', 'nopdf': '有 arXiv 号但缺本地 PDF'}
 
 
 def queue_of(d):
@@ -466,8 +466,6 @@ def queue_of(d):
         out.append('inbox')
     elif not d.get('checked'):
         out.append('unchecked')
-    elif (d.get('depth') or 'unread') == 'unread':
-        out.append('unread')
     if ARXIV_RE.match(str(d.get('eprint') or '').strip()) and not d.get('pdfPath'):
         out.append('nopdf')
     return out
@@ -494,7 +492,7 @@ TEXT_FIELDS = ('key', 'title', 'name', 'short', 'authors', 'eprint', 'doi', 'lab
 
 def parse_filter(q, docs):
     """Filter words, all of which must hold:
-       missing:F  has:F  tag:前缀  notag:前缀  project:名称或ID  noproject  depth:a,b  stage:a,b  state:a,b
+       missing:F  has:F  tag:前缀  notag:前缀  project:名称或ID  noproject  stage:a,b  state:a,b
        status:a  year>=N  year<=N  year:N  id:a,b  其他词：出现在标题/作者/texkey/名称里"""
     f = {'docs': docs, 'missing': [], 'has': [], 'tag': [], 'notag': [], 'project': [], 'noproject': False, 'eq': [], 'year': [], 'ids': None, 'words': []}
     for tok in re.findall(r'"[^"]*"|\S+', str(q or '')[:600]):
@@ -524,7 +522,7 @@ def parse_filter(q, docs):
         elif k == 'id':
             f['ids'] = set(x for x in v.split(',') if x)
         elif k == 'queue':
-            f['queue'] = (set(v.split(',')) if v and v != 'any' else {'inbox', 'unchecked', 'unread'}, bool(neg))
+            f['queue'] = (set(v.split(',')) if v and v != 'any' else {'inbox', 'unchecked'}, bool(neg))
         else:
             f['eq'].append((k, {x.casefold() for x in v.split(',')}, bool(neg)))
     return f
@@ -591,7 +589,6 @@ def vocab(docs):
     count = lambda col, k: {str(v): n for v, n in sorted(__import__('collections').Counter(str(d.get(k) or '') for d in docs.get(col, {}).values()).items())}
     return {'paper_tags': dict(sorted(tags.items(), key=lambda kv: -kv[1])[:200]),
             'papers_without_tags': sum(1 for p in docs.get('papers', {}).values() if not split_tags(p.get('tags'))),
-            'paper_depth': count('papers', 'depth'),
             'projects': [[i, p.get('short') or '', p.get('name') or '', p.get('stage') or ''] for i, p in list(docs.get('projects', {}).items())[:80]],
             'project_stage': count('projects', 'stage'),
             'library_pending': pending(docs)}
@@ -682,11 +679,11 @@ GUIDE = (
     '【查询工具】queries 里每条 {collection, mode, query}，在本机对整个库执行，不是分页浏览：\n'
     '- list：按条件列出全部匹配条目的紧凑表格（cols + rows，最多 400 行，含 total）。条件写在 query 里，空格分隔、全部满足：'
     'missing:字段 / has:字段；tag:前缀（有以此开头的标签，如 tag:领域/）/ notag:前缀（没有这类标签）；project:项目名或ID / noproject；'
-    'depth:unread,read；stage:write；state:later；year>=2020；id:a,b；其他词须出现在标题/作者/texkey/名称里。空 query 列出整个集合。\n'
+    'stage:write；state:later；year>=2020；id:a,b；其他词须出现在标题/作者/texkey/名称里。空 query 列出整个集合。\n'
     '“待处理”有两处。一是文献库右侧的待处理栏，规则是：没归入任何项目的论文 = 收件箱（queue:inbox）；'
-    '归入了项目但还没核对 INSPIRE 的论文（queue:unchecked）；归入项目、核对过、阅读状态仍是 unread 的论文 = 项目内待读（queue:unread）；'
+    '归入了项目但还没核对 INSPIRE 的论文（queue:unchecked）；'
     '有 arXiv 号但没有本地 PDF 的论文（queue:nopdf，单独计数）；引用了库里没有的 texkey 的稿件（manuscripts 的 queue:any，缺的键见 missing_cites 列）。'
-    'queue:any 等于前三类之和。这些判断由本机按上述规则算好：papers 行的 pending 列写明原因，直接用它，不要自己从字段推断。'
+    'queue:any 等于前两类之和。这些判断由本机按上述规则算好：papers 行的 pending 列写明原因，直接用它，不要自己从字段推断。'
     '今日 arXiv 的待处理 = collection arxiv、state:open（包括往日没处理的），稍后读是 state:later。overview.library_pending 有各类数量。'
     '收件箱可归入项目（bulk add_projects 或 patch projects）；未核对 INSPIRE 和缺 PDF 需要用户在界面里点按钮，你只能列出并提醒。\n'
     '- count：同样的条件，只返回数量。search：模糊关键词检索，返回最相关的 30 条及主要字段。vocab：全库标签词表、阅读状态和项目清单。\n'
@@ -697,7 +694,7 @@ GUIDE = (
     '例：{"op":"bulk","collection":"papers","id":"notag:领域/ tag:对象/SIGW","data":"{\\"add_tags\\":[\\"领域/宇宙学\\"]}"}。规则相同的一批条目优先用 bulk。\n'
     '- patch 部分更新；create 新建（全新 ID）；delete 删除（data "{}"）；append_next 给项目加待办 {"t":"任务"}；'
     'arxiv 的 accept 收录，patch {"state":"later"} 稍后读、{"state":"dismissed"} 不相关、{"state":""} 移回待处理。'
-    'depth 取 unread/abstract/read/eqcheck/rederived；项目 stage 取 idea/derive/write/review/submit/done/paused。不得改文件路径、配置或凭据。\n'
+    '文献库不记录阅读状态，不要设置 depth。项目 stage 取 idea/derive/write/review/submit/done/paused。不得改文件路径、配置或凭据。\n'
     '【节奏】需要数据时先用 queries 一次查够（可同时发多条），再提交 changes；可以连查 %d 轮。'
     '全库任务（如“检查全部文献”）用 list 一次拿全，再逐篇或按规则给出改动，一次可以给很多条，不要只处理一页。'
     '只操作查到的 id。没有要做的改动时 changes 和 queries 都为空。用中文简洁回答，说清做了什么判断、涉及多少条。\n') % MAX_ROUNDS
@@ -753,7 +750,7 @@ def pick_provider(pid):
     return task if task in ids else ids[0]
 
 
-# ---------- saved conversations (this machine's database only; not part of exports) ----------
+# ---------- saved conversations (current database and SQLite backups; not JSON exports) ----------
 CHAT_KEEP = 60        # conversations kept, newest first
 CHAT_MESSAGES = 80    # messages kept per conversation
 CHAT_ID = re.compile(r'^[A-Za-z0-9_-]{8,40}$')

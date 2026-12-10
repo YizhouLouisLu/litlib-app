@@ -605,6 +605,17 @@ a.sw:hover{color:#fff;background:rgba(255,255,255,.1)}
 #hbar:hover .hb-thumb,#hbar.drag .hb-thumb{height:12px;top:5px}
 #hbar.drag .hb-thumb{cursor:grabbing}
 @media (max-width:760px){#hbar{display:none}}
+.tgm-s{display:flex;align-items:center;gap:6px;margin:6px 0 8px}
+.tgm-list{max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:16px;padding:6px}
+.tgm-g{font-size:12px;color:var(--mut);margin:8px 8px 2px}
+.tgm-r{display:flex;align-items:center;gap:10px;padding:5px 8px;border-radius:10px;cursor:pointer}
+.tgm-r:hover{background:var(--hover,rgba(0,0,0,.04))}
+.tgm-r .tg{pointer-events:none}
+.tgm-r .n{margin-left:auto;color:var(--mut);font-size:12px}
+.tgm-do{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.tgm-do .in{flex:1;min-width:180px}
+.addz{position:relative}.addz-h{display:none;position:absolute;inset:0;border:2px dashed var(--acc,#888);border-radius:16px;align-items:center;justify-content:center;background:color-mix(in srgb,var(--bg) 85%,transparent);font-weight:600;pointer-events:none}
+.addz.on .addz-h{display:flex}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 <link rel="stylesheet" href="/static/feed.css">
@@ -624,6 +635,8 @@ a.sw:hover{color:#fff;background:rgba(255,255,255,.1)}
 <div id="st" role="status" aria-live="polite"></div>
 <datalist id="dl-keys"></datalist><datalist id="dl-tags"></datalist>
 <div id="dls"></div>
+<script src="/static/undo.js"></script>
+<script src="/static/cmdk.js"></script>
 <script src="/static/feed.js"></script>
 <script src="/static/agent.js"></script>
 <script>
@@ -651,24 +664,23 @@ const $=(s,r=document)=>r.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone=o=>JSON.parse(JSON.stringify(o??{}));
 const today=()=>new Date().toLocaleDateString('sv-SE');
-const DEPTH=[['unread','未读','gray'],['abstract','只读摘要','orange'],['read','通读','yellow'],['eqcheck','方程查过','blue'],['rederived','已重推','green']];
 const PUB=[['arxiv','仅 arXiv','gray'],['published','已发表','green'],['erratum','有勘误','red']];
 const EQS=[['copied','抄录','gray'],['checked','检查过','blue'],['rederived','重推过','green']];
 const REL=[['builds','基于'],['extends','推广'],['sameconv','同结果·不同约定'],['contradicts','结论不一致'],['erratum','勘误'],['compare','对比']];
 const SKEL=[['motiv','动机'],['setup','设定'],['steps','关键步骤'],['result','结果'],['prior','与前人工作的关系']];
 const CONV=[['sig','度规符号',['(−,+,+,+)','(+,−,−,−)']],['riem','曲率符号',['MTW','与 MTW 相反']],['units','单位',['G = c = 1','8πG = 1','c = 1，G 显式','约化 Planck 质量']],['charge','荷 / 辛形式归一化',['1/(16πG)','1/(8πG)','Iyer–Wald','Wald–Zoupas','Barnich–Brandt','Barnich–Troessaert']],['pol','极化张量归一化',['e_ij e^ij = 1','e_ij e^ij = 2']],['ogw','Ω_GW 定义',['含振荡平均','不含振荡平均']],['fourier','Fourier 约定',['(2π)^-3 在逆变换','(2π)^-3/2 对称','(2π)^-3 在正变换']],['other','其他',[]]];
 const COLORS=['blue','green','purple','orange','pink','brown','yellow','red','gray'];
-const CLS=[['不在库中','red'],['未读或只读摘要','orange'],['未核对 INSPIRE','yellow'],['正常','green']];
+const CLS=[['不在库中','red'],['未核对 INSPIRE','yellow'],['正常','green']];
 const lab=(L,v)=>L.find(x=>x[0]===v)||L[0];
 const tag=(L,v)=>{const x=lab(L,v);return `<span class="tag c-${x[2]}">${esc(x[1])}</span>`};
 
-let db=null,papers=new Map(),mans=new Map(),projects=[],view='library',projView='',openId=null,openMan=null,q='',fDepth='',fProj='',cProj='',sortBy='added',loaded=false,deferred=false;
+let db=null,papers=new Map(),mans=new Map(),projects=[],view='library',projView='',openId=null,openMan=null,q='',fProj='',cProj='',sortBy='added',loaded=false,deferred=false;
 const main=$('#main'),side=$('#side');
 /* ---------- magazine skin: icons, colours, views, dashboard, 待处理 ---------- */
 const IC={search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',plus:'<path d="M12 5v14M5 12h14"/>',
  lib:'<path d="M5 4v16M10 4v16"/><path d="m14.5 4.6 4.6 14.8"/>',inbox:'<path d="M3 13h5l1.5 3h5l1.5-3h5"/><path d="M5.5 5h13L21 13v6H3v-6z"/>',
  man:'<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="m9 14 2 2 4-4"/>',conv:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10M15 10v10"/>',
- gear:'<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>',
+ hist:'<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/>',gear:'<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>',
  expand:'<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6"/>',shrink:'<path d="M14 10h5M14 10V5M10 14H5M10 14v5M14 10l6-6M10 14l-6 6"/>',
  go:'<path d="M7 17 17 7M8 7h9v9"/>',moon:'<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
  table:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>',grid:'<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>',
@@ -680,15 +692,13 @@ IC.ai='<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z
 IC.rss='<path d="M5 5a14 14 0 0 1 14 14M5 11a8 8 0 0 1 8 8"/><circle cx="6" cy="18" r="1.6"/>';
 const ic=(n,c='')=>`<svg class="ic ${c}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]||''}</svg>`;
 const LS={get(k,d){try{const v=localStorage.getItem('litlib.'+k);return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem('litlib.'+k,v)}catch(e){}}};
-let libView=LS.get('view','table'),railWide=LS.get('rail','0')==='1',qOnlyProj=false;
+let libView=LS.get('view','table');if(!['table','cards'].includes(libView))libView='table';let railWide=LS.get('rail','0')==='1',qOnlyProj=false;
 (function(){const t=LS.get('theme','');if(t)document.documentElement.dataset.theme=t})();
 const PCOL=['yellow','purple','pink','green','blue','peach','tan','lime','teal','gray'];
 const pcolOf=pid=>{const i=projects.findIndex(x=>x.id===pid);if(i<0)return'gray';const c=projects[i].color;return c&&PCOL.includes(c)?c:PCOL[i%(PCOL.length-1)]};
 const pcol=p=>{const a=p.projects||[];return a.length?pcolOf(a[0]):'gray'};
 const pname=pid=>(projects.find(x=>x.id===pid)||{}).name||pid;
 const initial=s=>{const m=String(s||'?').trim().match(/[A-Za-z0-9]|[^\s\p{P}]/u);return(m?m[0]:'?').toUpperCase()};
-const dIdx=d=>Math.max(0,DEPTH.findIndex(x=>x[0]===(d||'unread')));
-const segs=d=>{const n=dIdx(d);return `<span class="segs" title="${esc(lab(DEPTH,d||'unread')[1])}">${[1,2,3,4].map(k=>`<i class="${k<=n?'on':''}"></i>`).join('')}</span>`};
 const pad2=n=>String(n).padStart(2,'0');
 const WD=['周日','周一','周二','周三','周四','周五','周六'];
 const isList=()=>!openId&&!['manuscripts','conventions','arxiv'].includes(view);
@@ -701,19 +711,17 @@ function renderTop(){const c=$('#crumbs');if(!c)return;const v=viewName();
 
 /* 待处理: what needs a hand, most actionable first */
 function queueItems(){const all=[...papers.entries()],out=[];
- for(const [mid,m] of mans){const miss=(m.cites||[]).filter(c=>!inLib(c.key)).length;if(miss)out.push({kind:'man',mid,color:'pink',meta:'稿件核查 · '+m.name,title:`缺 ${miss} 个引用键`,foot:`共 ${(m.cites||[]).length} 个键`})}
+ for(const [mid,m] of mans){const miss=(m.cites||[]).filter(c=>!inLib(c.key)).length;if(miss)out.push({kind:'man',mid,color:'pink',meta:'稿件引用核查 · '+m.name,title:`缺 ${miss} 个引用键`,foot:`共 ${(m.cites||[]).length} 个键`})}
  const inbox=all.filter(([,p])=>!(p.projects||[]).length).sort((a,b)=>(b[1].added||0)-(a[1].added||0));
  inbox.slice(0,4).forEach(([id,p])=>out.push({kind:'paper',id,color:'yellow',meta:'收件箱 · 还没归入项目',title:p.title||p.key,foot:p.key}));
  const unchecked=all.filter(([,p])=>(p.projects||[]).length&&!p.checked);
  unchecked.slice(0,4).forEach(([id,p])=>out.push({kind:'paper',id,color:pcol(p),meta:'未核对 INSPIRE · '+pname(p.projects[0]),title:p.title||p.key,foot:p.key,act:'q-refresh'}));
- const unread=all.filter(([,p])=>(p.projects||[]).length&&(p.depth||'unread')==='unread'&&p.checked);
- unread.slice(0,4).forEach(([id,p])=>out.push({kind:'paper',id,color:pcol(p),meta:'待读 · '+pname(p.projects[0]),title:p.title||p.key,foot:p.key,depth:p.depth}));
  const noPdf=all.filter(([,p])=>arxOk(p.eprint)&&!p.pdfPath).length;
  if(noPdf)out.push({kind:'pdf',color:'blue',meta:'本地 PDF',title:`${noPdf} 篇有 arXiv 号但没有 PDF`,foot:'服务器每篇间隔 3 秒下载'});
- return {items:out,total:out.length-Math.min(4,inbox.length)-Math.min(4,unchecked.length)-Math.min(4,unread.length)+inbox.length+unchecked.length+unread.length}}
-function ucard(x){const go=x.kind==='paper'?`<button class="u-go" data-act="open" data-id="${esc(x.id)}" aria-label="打开">${ic('go','sm')}</button>`:x.kind==='man'?`<button class="u-go" data-act="goman" data-mid="${esc(x.mid)}" aria-label="打开稿件核查">${ic('go','sm')}</button>`:'';
+ return {items:out,total:out.length-Math.min(4,inbox.length)-Math.min(4,unchecked.length)+inbox.length+unchecked.length}}
+function ucard(x){const go=x.kind==='paper'?`<button class="u-go" data-act="open" data-id="${esc(x.id)}" aria-label="打开">${ic('go','sm')}</button>`:x.kind==='man'?`<button class="u-go" data-act="goman" data-mid="${esc(x.mid)}" aria-label="打开稿件引用核查">${ic('go','sm')}</button>`:'';
  const btn=x.act==='q-refresh'?`<button class="u-ck" data-act="q-refresh" data-id="${esc(x.id)}">从 INSPIRE 核对</button>`:x.kind==='pdf'?`<button class="u-ck" data-act="dl-missing">批量下载</button>`:x.kind==='paper'&&x.color==='yellow'?`<button class="u-ck" data-act="open" data-id="${esc(x.id)}">去归类</button>`:'';
- return `<div class="ucard cc c-${x.color}"><div class="u-meta">${ic(x.kind==='man'?'man':x.kind==='pdf'?'pdf':'lib','sm')}<span>${esc(x.meta)}</span></div><div class="u-row"><div class="u-t">${esc(x.title)}</div>${go}</div><div class="u-foot"><span class="mono">${esc(x.foot||'')}</span>${x.depth!==undefined?segs(x.depth):''}${btn}</div></div>`}
+ return `<div class="ucard cc c-${x.color}"><div class="u-meta">${ic(x.kind==='man'?'man':x.kind==='pdf'?'pdf':'lib','sm')}<span>${esc(x.meta)}</span></div><div class="u-row"><div class="u-t">${esc(x.title)}</div>${go}</div><div class="u-foot"><span class="mono">${esc(x.foot||'')}</span>${btn}</div></div>`}
 function queueHtml(inline){const {items,total}=queueItems(),d=new Date();
  const head=`<div class="u-top"><span>${WD[d.getDay()]} · ${today()}</span><span>${inflight?'保存中…':'已同步'}</span><button class="u-pin" data-qhide aria-label="贴右边隐藏"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/><path d="m9 10 2 2-2 2"/></svg></button></div><div class="u-h">待处理 <span>(${total})</span></div>`;
  if(!loaded)return head+'<p class="u-empty">正在读取…</p>';
@@ -739,41 +747,32 @@ function bubblesSvg(parts){const W=300,H=160;if(!parts.length)return `<svg viewB
  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="项目分布">${s}</svg>`}
 function weekStart(t){const d=new Date(t);d.setHours(0,0,0,0);d.setDate(d.getDate()-((d.getDay()+6)%7));return d.getTime()}
 function barsSvg(L){const W=340,H=168,top=34,bot=140,N=8,w0=weekStart(Date.now()),WK=7*86400000;
- const data=[...Array(N)].map((_,k)=>{const s=w0-(N-1-k)*WK,e=s+WK,it=L.filter(p=>(p.added||0)>=s&&(p.added||0)<e);const d=new Date(s);return{lab:`${d.getMonth()+1}/${d.getDate()}`,tot:it.length,dn:it.filter(p=>dIdx(p.depth)>=2).length,cur:k===N-1}});
+ const data=[...Array(N)].map((_,k)=>{const s=w0-(N-1-k)*WK,e=s+WK,it=L.filter(p=>(p.added||0)>=s&&(p.added||0)<e);const d=new Date(s);return{lab:`${d.getMonth()+1}/${d.getDate()}`,tot:it.length,dn:it.filter(p=>p.checked).length,cur:k===N-1}});
  const mx=Math.max(1,...data.map(x=>x.tot)),gw=W/N;
  let s='<defs><pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="#8A76E8"/><line x1="0" y1="0" x2="0" y2="4" stroke="#CBC0FB" stroke-width="2"/></pattern></defs>';
  data.forEach((x,k)=>{const cx=gw*k+gw/2,h1=(bot-top)*x.tot/mx,h2=(bot-top)*x.dn/mx;
   s+=`<rect x="${(cx-9).toFixed(1)}" y="${(bot-Math.max(h1,3)).toFixed(1)}" width="7.5" height="${Math.max(h1,3).toFixed(1)}" rx="3.75" fill="${x.cur?'#F4997A':'rgba(255,255,255,.3)'}"><title>${x.lab} 起一周：添加 ${x.tot} 篇</title></rect>`;
-  s+=`<rect x="${(cx+2).toFixed(1)}" y="${(bot-Math.max(h2,3)).toFixed(1)}" width="7.5" height="${Math.max(h2,3).toFixed(1)}" rx="3.75" fill="${x.cur?'url(#hatch)':'rgba(255,255,255,.13)'}"><title>其中已通读 ${x.dn} 篇</title></rect>`;
+  s+=`<rect x="${(cx+2).toFixed(1)}" y="${(bot-Math.max(h2,3)).toFixed(1)}" width="7.5" height="${Math.max(h2,3).toFixed(1)}" rx="3.75" fill="${x.cur?'url(#hatch)':'rgba(255,255,255,.13)'}"><title>其中已核对 INSPIRE ${x.dn} 篇</title></rect>`;
   s+=`<text x="${cx.toFixed(1)}" y="${bot+17}" text-anchor="middle" font-size="9.5" fill="${x.cur?'#FFFFFF':'rgba(255,255,255,.4)'}">${x.lab}</text>`;
   if(x.cur){const ty=Math.max(2,bot-Math.max(h1,3)-34),tx=Math.min(W-66,Math.max(2,cx-33));s+=`<rect x="${tx}" y="${ty}" width="64" height="28" rx="8" fill="#FFFFFF"/><text x="${tx+8}" y="${ty+11}" font-size="8" fill="rgba(23,24,27,.55)">● 本周</text><text x="${tx+8}" y="${ty+23}" font-size="11" font-weight="600" fill="#17181B">${x.dn} / ${x.tot}</text>`}});
- return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="近 8 周添加与通读">${s}</svg>`}
+ return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="近 8 周添加与核对">${s}</svg>`}
 function dashHtml(L){const n=L.length;if(!n)return'';
- const deep=L.filter(p=>dIdx(p.depth)>=2).length,shallow=n-deep,unck=L.filter(p=>!p.checked).length,nopdf=L.filter(p=>arxOk(p.eprint)&&!p.pdfPath).length;
+ const unck=L.filter(p=>!p.checked).length,ck=n-unck,nopdf=L.filter(p=>arxOk(p.eprint)&&!p.pdfPath).length;
  const pc={};L.forEach(p=>(p.projects||[]).forEach(x=>pc[x]=(pc[x]||0)+1));const tot=Object.values(pc).reduce((a,b)=>a+b,0);
  const parts=Object.entries(pc).sort((a,b)=>b[1]-a[1]).map(([id,k])=>({label:pname(id),share:k/tot,n:k}));
  const wk=L.filter(p=>(p.added||0)>=weekStart(Date.now())).length;
  return `<section class="dash" aria-label="概览"><div class="mbar">${ic('hash','sm')}<b>概览</b><span class="sep"></span><span>项目</span><span class="dots">${projects.map(p=>`<i class="c-${pcolOf(p.id)}" title="${esc(p.name)}"></i>`).join('')}</span><span class="sep"></span>
-<span class="chip">未核对 INSPIRE <span class="cnt">${unck}</span></span><span class="chip">缺 PDF <span class="cnt">${nopdf}</span></span><span class="grow"></span><span>通读及以上 <span class="cnt">${deep}</span></span><span>未读或只读摘要 <span class="cnt">${shallow}</span></span></div>
-<div class="panels"><div class="pnl"><div class="pnl-h">阅读深度<span>${n} 篇</span></div>${gaugeSvg(deep/n,'通读及以上',`${deep} / ${n}`)}<div class="pnl-nums"><div><b>${Math.round(deep/n*100)}<small>%</small></b><span>通读、方程查过、已重推</span></div><div style="text-align:right"><b>${Math.round(shallow/n*100)}<small>%</small></b><span>未读或只读摘要</span></div></div></div>
+<span class="chip">未核对 INSPIRE <span class="cnt">${unck}</span></span><span class="chip">缺 PDF <span class="cnt">${nopdf}</span></span><span class="grow"></span></div>
+<div class="panels"><div class="pnl"><div class="pnl-h">INSPIRE 核对<span>${n} 篇</span></div>${gaugeSvg(ck/n,'已核对',`${ck} / ${n}`)}<div class="pnl-nums"><div><b>${Math.round(ck/n*100)}<small>%</small></b><span>已核对书目信息</span></div><div style="text-align:right"><b>${Math.round(unck/n*100)}<small>%</small></b><span>还没核对</span></div></div></div>
 <div class="pnl"><div class="pnl-h">项目分布<span>${Object.keys(pc).length} 个项目</span></div>${bubblesSvg(parts)}<div class="pnl-nums"><div><b>${tot}</b><span>项目归属（一篇可属多个项目）</span></div><div style="text-align:right"><b>${L.filter(p=>!(p.projects||[]).length).length}</b><span>收件箱</span></div></div></div>
-<div class="pnl"><div class="pnl-h">近 8 周<span>添加 · 其中已通读</span></div>${barsSvg(L)}<div class="pnl-nums"><div><b>${wk}</b><span>本周添加</span></div><div style="text-align:right"><b>${unck}</b><span>待核对 INSPIRE</span></div></div></div></div></section>`}
+<div class="pnl"><div class="pnl-h">近 8 周<span>添加 · 其中已核对</span></div>${barsSvg(L)}<div class="pnl-nums"><div><b>${wk}</b><span>本周添加</span></div><div style="text-align:right"><b>${unck}</b><span>待核对 INSPIRE</span></div></div></div></div></section>`}
 
 /* card and board views */
 function cardHtml(p){const c=pcol(p);
- return `<article class="pcard cc c-${c}" data-id="${esc(p.id)}" tabindex="0"><div class="pc-h"><span class="pc-av">${esc(initial(String(p.key).split(':')[0]))}</span><span class="mb-tag">${esc(lab(DEPTH,p.depth||'unread')[1])}</span>${p.year?`<span class="mb-tag">${esc(p.year)}</span>`:''}<span class="grow"></span>${p.checked?'':'<span class="mb-tag warn" title="还没对 INSPIRE 核对">未核对</span>'}</div>
+ return `<article class="pcard cc c-${c}" data-id="${esc(p.id)}" tabindex="0"><div class="pc-h"><span class="pc-av">${esc(initial(String(p.key).split(':')[0]))}</span>${p.year?`<span class="mb-tag">${esc(p.year)}</span>`:''}<span class="grow"></span>${p.checked?'':'<span class="mb-tag warn" title="还没对 INSPIRE 核对">未核对</span>'}</div>
 <div class="pc-t">${esc(p.title||'无标题')}</div><div class="pc-a">${esc(shortAu(p.authors))}</div>
 ${chipsHtml(p,4)}${(p.projects||[]).length>1?`<div class="pc-proj">${p.projects.slice(1).map(x=>`<span>${esc(pname(x))}</span>`).join('')}</div>`:''}
-<div class="pc-f"><span class="mono">${esc(p.eprint||p.journal||p.key)}</span>${segs(p.depth)}</div></article>`}
-function boardHtml(L){return `<div class="kb">${DEPTH.map(([d,l])=>{const C=L.filter(p=>(p.depth||'unread')===d);
- return `<section class="kcol${C.length?' has':''}" data-depth="${d}"><div class="kh"><span class="kn">${pad2(C.length)}</span><span class="kl">${esc(l)}</span></div>
-${C.map(p=>`<div class="kcard cc c-${pcol(p)}" draggable="true" data-id="${esc(p.id)}" tabindex="0"><div class="pc-t">${esc(p.title||'无标题')}</div><div class="pc-a">${esc(shortAu(p.authors))}</div><div class="kc-f"><span class="mono">${esc(p.key)}</span></div></div>`).join('')||'<div class="kempty">拖到这里</div>'}</section>`}).join('')}</div>`}
-let dragId=null;
-main.addEventListener('dragstart',e=>{const c=e.target.closest&&e.target.closest('.kcard[data-id]');if(!c)return;dragId=c.dataset.id;c.classList.add('drag');e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',dragId)}catch(_){}});
-main.addEventListener('dragend',e=>{dragId=null;main.querySelectorAll('.kcard.drag,.kcol.over').forEach(x=>x.classList.remove('drag','over'))});
-main.addEventListener('dragover',e=>{const col=e.target.closest&&e.target.closest('.kcol');if(!col||!dragId)return;e.preventDefault();main.querySelectorAll('.kcol.over').forEach(x=>x!==col&&x.classList.remove('over'));col.classList.add('over')});
-main.addEventListener('drop',e=>{const col=e.target.closest&&e.target.closest('.kcol');if(!col||!dragId)return;e.preventDefault();const id=dragId,d=col.dataset.depth,p=papers.get(id);dragId=null;
- if(p&&(p.depth||'unread')!==d){patchPaper(id,{depth:d});status('阅读深度改为：'+lab(DEPTH,d)[1])}else render()});
+<div class="pc-f"><span class="mono">${esc(p.eprint||p.journal||p.key)}</span></div></article>`}
 addEventListener('resize',()=>{clearTimeout(window.__rz);window.__rz=setTimeout(()=>{if(!editing())render()},150)});
 function setRail(w){railWide=w;LS.set('rail',w?'1':'0');$('#shell').classList.toggle('wide',w);renderSide()}
 function toggleTheme(){const r=document.documentElement,cur=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'),nx=cur==='dark'?'light':'dark';r.dataset.theme=nx;LS.set('theme',nx);status(nx==='dark'?'深色模式':'浅色模式')}
@@ -1007,7 +1006,8 @@ function openTagMenu(btn){let m=$('#tmenu');if(m&&!m.hidden&&tmAnchor===btn){m.h
  tmAnchor=btn;tmQ='';if(!m){m=document.createElement('div');m.id='tmenu';m.setAttribute('role','dialog');m.setAttribute('aria-label','按标签筛选');document.body.append(m);
   m.addEventListener('click',e=>{const b=e.target.closest('[data-tagf]');if(b){e.preventDefault();toggleTag(b.dataset.tagf);return}
    const md=e.target.closest('[data-tagmode]');if(md){tagMode=md.dataset.tagmode;saveTagFilter();render();drawTagMenu();return}
-   if(e.target.closest('[data-tagclear]')){fTags=[];saveTagFilter();render();drawTagMenu()}});
+   if(e.target.closest('[data-tagclear]')){fTags=[];saveTagFilter();render();drawTagMenu();return}
+   if(e.target.closest('[data-tagmanage]')){m.hidden=true;tagManager()}});
   m.addEventListener('input',e=>{if(e.target.id==='tmQ'){tmQ=e.target.value.trim().toLowerCase();drawTagMenu(true)}});}
  m.hidden=false;drawTagMenu();const r=btn.getBoundingClientRect();
  if(btn.closest('.rail')){m.style.right='';m.style.left=(r.right+12)+'px';m.style.top=Math.max(12,Math.min(r.top-12,innerHeight-m.offsetHeight-12))+'px'}
@@ -1017,11 +1017,47 @@ function drawTagMenu(keepSearch){const m=$('#tmenu');if(!m)return;const A=allTag
  const G=new Map();[...A.keys()].filter(t=>!tmQ||t.toLowerCase().includes(tmQ)).sort((a,b)=>A.get(b)-A.get(a)||a.localeCompare(b)).forEach(t=>{const g=tagGroup(t);if(!G.has(g))G.set(g,[]);G.get(g).push(t)});
  const order=['领域','对象',...[...G.keys()].filter(g=>g!=='领域'&&g!=='对象')];
  const list=order.filter(g=>G.has(g)).map(g=>`<div class="tm-g">${esc(g)}</div><div class="tm-chips">${G.get(g).map(t=>`<button class="tg${tagCol(t)?' fld c-'+tagCol(t):''}${fTags.includes(t)?' on':''}" data-tagf="${esc(t)}">${fTags.includes(t)?'✓ ':''}${esc(tagLabel(t))}<span class="tg-n">${A.get(t)}</span></button>`).join('')}</div>`).join('')||`<p class="pm-empty">${A.size?'没有匹配的标签。':'还没有标签。在文献页的“标签”一栏添加。'}</p>`;
- const body=`<div class="tm-list">${list}</div><div class="tm-foot"><span class="tb-mode"><button data-tagmode="all" class="${tagMode==='all'?'on':''}">全部满足</button><button data-tagmode="any" class="${tagMode==='any'?'on':''}">任一满足</button></span><span class="grow"></span>${fTags.length?`<button class="ghost sm" data-tagclear>清除 ${fTags.length} 个</button>`:''}</div>`;
+ const body=`<div class="tm-list">${list}</div><div class="tm-foot"><span class="tb-mode"><button data-tagmode="all" class="${tagMode==='all'?'on':''}">全部满足</button><button data-tagmode="any" class="${tagMode==='any'?'on':''}">任一满足</button></span><span class="grow"></span>${fTags.length?`<button class="ghost sm" data-tagclear>清除 ${fTags.length} 个</button>`:''}<button class="ghost sm" data-tagmanage title="改名、合并或删除标签，对所有文献生效">管理标签</button></div>`;
  if(keepSearch&&m.querySelector('.tm-body')){m.querySelector('.tm-body').innerHTML=body;return}
  m.innerHTML=`<div class="pm-h">按标签筛选<span class="mut">${fTags.length?`已选 ${fTags.length} 个`:'点选一个或多个'}</span></div><div class="tm-s">${ic('search','sm')}<input id="tmQ" placeholder="找标签…" autocomplete="off" value="${esc(tmQ)}"></div><div class="tm-body">${body}</div>`}
 document.addEventListener('click',e=>{const m=$('#tmenu');if(m&&!m.hidden&&!e.target.closest('#tmenu,[data-act=tagmenu]'))m.hidden=true},true);
 document.addEventListener('keydown',e=>{const m=$('#tmenu');if(e.key==='Escape'&&m&&!m.hidden){m.hidden=true;e.stopPropagation()}},true);
+/* tag manager: rename one tag, merge several into one, or delete, on every paper (journaled, undoable) */
+function tagManager(pre){const sel=new Set(pre?[pre]:[]);let q='',arm=false;
+ overlay(`<h3>管理标签</h3><p class="sub">勾选一个标签可以改名；勾选几个可以合并成一个；改动对所有文献生效，之后可以在「最近改动」里撤销。</p>
+<div class="tgm-s">${ic('search','sm')}<input class="in" id="tgmQ" placeholder="找标签…" autocomplete="off"></div><div class="tgm-list" id="tgmL"></div>
+<div class="tgm-do"><input class="in" id="tgmTo" placeholder="新名字（可写成 分组/名字）" autocomplete="off"><button class="btn pri" id="tgmGo" disabled>改名</button><button class="btn danger" id="tgmDel" disabled>删除</button></div>
+<p class="sub" id="tgmS" style="margin:8px 0 0"></p><div class="row end"><button class="btn" data-x="close">完成</button></div>`);
+ const L=$('#tgmL'),To=$('#tgmTo'),Go=$('#tgmGo'),Del=$('#tgmDel'),S=$('#tgmS');
+ const draw=()=>{const A=allTags();const G=new Map();[...A.keys()].filter(t=>!q||t.toLowerCase().includes(q)).sort((a,b)=>{const r=g=>g==='领域'?0:g==='对象'?1:g==='其他'?3:2;return r(tagGroup(a))-r(tagGroup(b))||tagGroup(a).localeCompare(tagGroup(b))||A.get(b)-A.get(a)||a.localeCompare(b)}).forEach(t=>{const g=tagGroup(t);if(!G.has(g))G.set(g,[]);G.get(g).push(t)});
+  L.innerHTML=[...G].map(([g,ts])=>`<div class="tgm-g">${esc(g)}</div>`+ts.map(t=>`<label class="tgm-r"><input type="checkbox" value="${esc(t)}"${sel.has(t)?' checked':''}>${chip(t)}<span class="n">${A.get(t)} 篇</span></label>`).join('')).join('')||'<p class="pm-empty">没有标签</p>';
+  for(const t of [...sel])if(!A.has(t))sel.delete(t);upd()};
+ const upd=()=>{const n=sel.size;Go.disabled=!n||!To.value.trim();Go.textContent=n>1?`合并 ${n} 个为这个名字`:'改名';Del.disabled=!n;arm=false;Del.textContent=n>1?`删除 ${n} 个`:'删除';
+  S.textContent=n?'已选：'+[...sel].join('、'):'先勾选标签。'};
+ const run=async to=>{const from=[...sel];Go.disabled=Del.disabled=true;
+  try{const r=await api('/api/tags/retag',{method:'POST',body:{from,to}});
+   fTags=[...new Set(fTags.map(t=>from.includes(t)?to:t).filter(Boolean))];saveTagFilter();
+   if(r.journal&&window.LitUndo)LitUndo.show(r.journal,(to?(from.length>1?'已合并为「'+to+'」':'已改名为「'+to+'」'):'已删除标签')+'，'+r.changed+' 篇');
+   sel.clear();if(to)sel.add(to);To.value='';for(let i=0;i<30&&pulling;i++)await new Promise(f=>setTimeout(f,100));await pull(true);if(!ov.hidden&&$('#tgmL'))draw()}
+  catch(e){S.textContent='没有改：'+e.message;upd()}};
+ L.addEventListener('change',e=>{const c=e.target;if(c.type!=='checkbox')return;c.checked?sel.add(c.value):sel.delete(c.value);if(sel.size===1&&!To.value.trim())To.value=[...sel][0];upd()});
+ $('#tgmQ').addEventListener('input',e=>{q=e.target.value.trim().toLowerCase();draw()});
+ To.addEventListener('input',upd);To.addEventListener('keydown',e=>{if(e.key==='Enter'&&!Go.disabled){e.preventDefault();Go.click()}});
+ Go.onclick=()=>{const to=To.value.trim();if(sel.size===1&&sel.has(to)){S.textContent='名字没变。';return}run(to)};
+ Del.onclick=()=>{if(!arm){arm=true;Del.textContent='再点一次确认删除';return}run('')};
+ draw();if(pre)To.value=pre,upd();$('#tgmQ').focus()}
+/* ⌘K: papers, projects, manuscripts, tags and commands */
+if(window.LitCmdk)LitCmdk.init((q,toks)=>{const hit=LitCmdk.hit,go=h=>()=>{if(location.hash===h)route();else location.hash=h};
+ const cmds=[['＋','添加文献',()=>addDialog()],['🏷','管理标签',()=>tagManager()],['↩︎','最近改动（撤销）',()=>window.LitUndo&&LitUndo.open()],['⬇︎','下载缺失的 arXiv PDF',()=>dlMissing()],
+  ['📚','转到 全部文献',go('#library')],['📥','转到 收件箱',go('#inbox')],['📰','转到 今日 arXiv',go('#arxiv')],['📄','转到 稿件引用核查',go('#manuscripts')],['📏','转到 文献约定对照',go('#conventions')],
+  ['🗂','转到 项目台',()=>{location.href='/'}],['⚙︎','服务器与备份',()=>infoDlg()],['◐','切换深色 / 浅色',()=>toggleTheme()]].map(([i,t,run])=>({i,t,s:'命令',run}));
+ const C=cmds.filter(c=>!toks.length||hit(toks,c.t));if(!toks.length){const R=[...papers.entries()].sort((a,b)=>(b[1].added||0)-(a[1].added||0)).slice(0,5).map(([id,p])=>({i:'📄',t:p.title||p.key||id,s:[p.key,p.year].filter(Boolean).join(' · '),run:go('#paper-'+id)}));return[['命令',C],['最近添加',R]]}
+ const G=[],add=(l,a,n=10)=>{if(a.length)G.push([l+(a.length>n?`（前 ${n} 条，共 ${a.length} 条）`:''),a.slice(0,n)])};
+ add('文献',[...papers.entries()].filter(([,p])=>hit(toks,p.title,p.authors,p.key,p.eprint,p.doi,p.journal,p.year,p.tags,p.notes,p.summary)).sort((a,b)=>{const t=x=>hit(toks,x.title,x.key,x.authors)?0:1;return t(a[1])-t(b[1])||(+b[1].year||0)-(+a[1].year||0)}).map(([id,p])=>({i:'📄',t:p.title||p.key||id,s:[p.key,p.year,tagsOf(p).map(tagLabel).slice(0,2).join('、')].filter(Boolean).join(' · '),run:go('#paper-'+id)})),12);
+ add('项目',projects.filter(p=>hit(toks,p.name,p.full)).map(p=>({i:p.icon||'🗂',t:p.name,s:p.full&&p.full!==p.name?p.full:'项目里的文献',run:go('#proj-'+p.id)})));
+ add('标签',[...allTags()].filter(([t])=>hit(toks,t)).map(([t,n])=>({i:'🏷',t:tagLabel(t),s:`${tagGroup(t)} · ${n} 篇 · 按它筛选`,run:()=>{if(!fTags.includes(t))toggleTag(t);else go('#library')()}})),6);
+ add('稿件引用核查',[...mans.entries()].filter(([,m])=>hit(toks,m.name,(m.files||[]).join(' '))).map(([id,m])=>({i:'📄',t:m.name,s:(m.files||[]).join(', '),run:()=>{openMan=id;openId=null;if(location.hash==='#manuscripts')render();else location.hash='#manuscripts'}})),5);
+ if(C.length)G.push(['命令',C]);return G},'搜索文献、项目、标签、稿件，或输入命令…');
 /* chips anywhere in main: filter, remove, mode */
 main.addEventListener('click',e=>{const x=e.target.closest('[data-tagrm]');if(x&&openId){e.stopPropagation();const p=papers.get(openId);if(p){patchPaper(openId,{tags:tagsOf(p).filter(t=>t!==x.dataset.tagrm).join(', ')})}return}
  const b=e.target.closest('[data-tagf]');if(b){e.stopPropagation();e.preventDefault();toggleTag(b.dataset.tagf);return}
@@ -1047,14 +1083,16 @@ const chain={};
 function merge(a,b){for(const k in b){const v=b[k];if(v&&typeof v==='object'&&!Array.isArray(v)&&a[k]&&typeof a[k]==='object'&&!Array.isArray(a[k]))merge(a[k],v);else a[k]=v}return a}
 function write(col,id,method,body,local){if(local)local();refresh();
  inflight++;status('保存中…');const key=col+'/'+id;
- const p=(chain[key]||Promise.resolve()).then(()=>api('/api/doc/'+col+'/'+encodeURIComponent(id),{method,body})).then(r=>{if(r&&r.rev===rev+1)rev=r.rev;if(--inflight===0)status('已保存')},e=>{inflight--;fail(e);pull(true)});
+ const p=(chain[key]||Promise.resolve()).then(()=>api('/api/doc/'+col+'/'+encodeURIComponent(id),{method,body})).then(r=>{if(r&&r.rev===rev+1)rev=r.rev;if(--inflight===0)status('已保存');return r},e=>{inflight--;fail(e);pull(true)});
  chain[key]=p;return p}
 const patchPaper=(id,patch)=>write('papers',id,'PATCH',patch,()=>{const p=papers.get(id);if(p)merge(p,clone(patch))});
 const setPaper=(id,data)=>write('papers',id,'PUT',data,()=>papers.set(id,clone(data)));
-const delPaper=id=>write('papers',id,'DELETE',undefined,()=>papers.delete(id));
+const delPaper=id=>{const p=papers.get(id);return write('papers',id,'DELETE',undefined,()=>papers.delete(id)).then(r=>{if(r&&r.journal&&window.LitUndo)LitUndo.show(r.journal,'已删除 '+((p&&p.key)||id));return r})};
 const setMan=(id,data)=>write('manuscripts',id,'PUT',data,()=>mans.set(id,clone(data)));
-const delMan=id=>write('manuscripts',id,'DELETE',undefined,()=>mans.delete(id));
+document.addEventListener('change',e=>{const s=e.target.closest('[data-man-proj]');if(!s)return;const id=s.dataset.manProj,m=mans.get(id);if(!m)return;const d={...m};if(s.value)d.project=s.value;else delete d.project;setMan(id,d)});
+const delMan=id=>{const m=mans.get(id);return write('manuscripts',id,'DELETE',undefined,()=>mans.delete(id)).then(r=>{if(r&&r.journal&&window.LitUndo)LitUndo.show(r.journal,'已删除稿件引用核查 '+((m&&m.name)||id));return r})};
 const saveProjects=()=>write('meta','projects','PUT',{list:projects},null);
+let prefs={};const savePrefs=o=>{prefs={...prefs,...o};return write('meta','prefs','PUT',prefs,null)};
 function getField(p,path){return path.split('.').reduce((o,k)=>o==null?o:o[k],p)}
 function setField(id,path,v){const p=papers.get(id);if(!p)return;const ks=path.split('.');
  if(ks[0]==='eqs'){const eqs=clone(p.eqs||[]),i=+ks[1];if(!eqs[i])return;eqs[i][ks[2]]=v;return patchPaper(id,{eqs})}
@@ -1098,9 +1136,11 @@ async function uploadPdf(id,file){const p=papers.get(id);if(!p||!file)return;
   status((b.created?'已复制并关联：':'PDF 文件夹里已有同样的文件，已关联：')+b.path+(old&&old!==b.path?'。原来关联的文件仍在原处':''))}
  catch(e){status('没有复制：'+permMsg(e),true)}}
 const dragFiles=e=>!!(e.dataTransfer&&[...e.dataTransfer.types].includes('Files'));
-document.addEventListener('dragover',e=>{if(dragFiles(e)){e.preventDefault();e.dataTransfer.dropEffect=openId&&papers.get(openId)?'copy':'none'}});
-document.addEventListener('drop',e=>{if(!dragFiles(e))return;e.preventDefault();const f=[...e.dataTransfer.files].find(f=>/\.pdf$/i.test(f.name)||f.type==='application/pdf');
- if(!openId||!papers.get(openId)){status('先打开一篇文献，再把 PDF 拖进来',true);return}if(!f){status('拖进来的不是 PDF',true);return}uploadPdf(openId,f)});
+document.addEventListener('dragover',e=>{if(dragFiles(e)){e.preventDefault();e.dataTransfer.dropEffect=ov.hidden?'copy':'none'}});
+document.addEventListener('drop',e=>{if(!dragFiles(e))return;e.preventDefault();if(!ov.hidden)return;const fl=[...e.dataTransfer.files],f=fl.find(f=>/\.pdf$/i.test(f.name)||f.type==='application/pdf');
+ if(openId&&papers.get(openId)&&f&&fl.length===1){uploadPdf(openId,f);return}  // one PDF onto an open paper: attach it
+ if(!fl.some(f=>/\.(pdf|bib|txt)$/i.test(f.name)||f.type==='application/pdf')){status('只能拖入 PDF 或 .bib 文件',true);return}
+ addDialog(fl)});
 async function findPdf(p){const terms=pdfTerms(p);if(!terms.length){status('这篇文献没有 arXiv 号或年份，无法按文件名查找',true);return}
  overlay(`<h3>在 PDF 文件夹里查找</h3><p class="sub" id="fpS"></p><ul class="res" id="fpR"></ul><div class="row end"><button class="btn" id="fpPick">从电脑里选择…</button><button class="btn" data-x="close">关闭</button></div>`);
  $('#fpS').textContent='查找文件名含 '+terms.join(' 或 ')+' 的 PDF…';const id=openId;$('#fpPick').onclick=()=>{closeOv();pickPdf(id)};
@@ -1174,7 +1214,7 @@ function editing(){const a=document.activeElement;return !!(a&&a.matches&&a.matc
 function refresh(){if(editing()){deferred=true;return}render()}
 document.addEventListener('focusout',()=>setTimeout(()=>{if(deferred&&!editing()){deferred=false;render()}},0));
 function typeset(el){const M=window.MathJax;if(!M||!M.typesetPromise||!el||!el.isConnected)return;try{M.typesetClear&&M.typesetClear()}catch(e){}if(!/\$|\\\(|\\\[/.test(el.textContent))return;M.typesetPromise([el]).catch(()=>{}).then(()=>{try{M.startup.output.table=null}catch(e){}})}
-function viewName(){if(view==='inbox')return'收件箱';if(view==='proj')return(projects.find(p=>p.id===projView)||{}).name||'项目';if(view==='manuscripts')return'稿件核查';if(view==='conventions')return'约定对照';if(view==='arxiv')return'今日 arXiv';return'全部文献'}
+function viewName(){if(view==='inbox')return'收件箱';if(view==='proj')return(projects.find(p=>p.id===projView)||{}).name||'项目';if(view==='manuscripts')return'稿件引用核查';if(view==='conventions')return'文献约定对照';if(view==='arxiv')return'今日 arXiv';return'全部文献'}
 const projTag=(pid,rm)=>{const i=projects.findIndex(x=>x.id===pid);if(i<0)return'';return `<span class="tag c-${pcolOf(pid)}">${esc(projects[i].name)}${rm?`<button data-act="proj-rm" data-pid="${esc(pid)}" aria-label="移出项目">×</button>`:''}</span>`};
 const shortAu=s=>{const a=String(s||'').split(', ');return a.length>3?a.slice(0,3).join(', ')+' 等':String(s||'')};
 const inLib=k=>{const p=papers.get(idOf(k));return p&&p.key===k?p:null};
@@ -1197,8 +1237,8 @@ function renderSide(){const all=[...papers.values()];const cnt=id=>all.filter(p=
 <a class="nav${on('inbox')}" href="#inbox" title="收件箱：还没归入项目的文献">${ic('inbox')}<span class="nm">收件箱</span><span class="n${nIn?' badge':''}">${nIn>99?'99+':nIn}</span></a>
 <a class="nav${on('arxiv')}" href="#arxiv" title="今日 arXiv：每天的新论文，按和你的库、项目的关系排序">${ic('rss')}<span class="nm">今日 arXiv</span>${(()=>{const n=window.LitFeed?LitFeed.badge():0;return `<span class="n${n?' badge':''}">${n>99?'99+':(n||'')}</span>`})()}</a>
 
-<a class="nav${on('manuscripts')}" href="#manuscripts" title="稿件核查">${ic('man')}<span class="nm">稿件核查</span><span class="n">${mans.size||''}</span></a>
-<a class="nav${on('conventions')}" href="#conventions" title="约定对照">${ic('conv')}<span class="nm">约定对照</span></a>
+<a class="nav${on('manuscripts')}" href="#manuscripts" title="稿件引用核查">${ic('man')}<span class="nm">稿件引用核查</span><span class="n">${mans.size||''}</span></a>
+<a class="nav${on('conventions')}" href="#conventions" title="文献约定对照">${ic('conv')}<span class="nm">文献约定对照</span></a>
 <a class="nav r-tagit${fTags.length?' has':''}" href="#library" data-act="tagmenu" title="按标签筛选">${ic('tag')}<span class="nm">按标签筛选</span><span class="n${fTags.length?' badge':''}">${fTags.length||''}</span></a>
 <div class="r-sep"></div>
 ${railWide?`<div class="sh"><span>按项目</span><a class="ghost sm" href="/#projects" title="在项目台管理项目">管理</a></div>
@@ -1207,6 +1247,7 @@ ${noP.length?`<button class="r-more" data-act="proj-all" aria-expanded="${showAl
 :`<button class="r-it r-projbtn${cur?' has':''}" data-act="projmenu" title="按项目看文献" aria-haspopup="true">${cluster}</button>${cur?prow(cur):''}`}
 </div>
 <div class="r-bot">
+<button class="r-it" data-act="cmdk" title="搜索文献、项目、标签和命令（${window.LitCmdk?LitCmdk.key:'⌘K'}）">${ic('search')}<span class="nm">搜索 ${window.LitCmdk?LitCmdk.key:'⌘K'}</span></button><button class="r-it" data-act="history" title="最近改动：删除和批量改动，可以撤销">${ic('hist')}<span class="nm">最近改动</span></button>
 <button class="r-it" data-act="settings" title="服务器与备份">${ic('gear')}<span class="nm">服务器与备份</span></button>
 <button class="r-it${window.railHideOn&&railHideOn()?' on':''}" data-act="railhide" data-railhide title="贴边隐藏侧栏（⌘\\）">${ic('sidebar')}<span class="nm">贴边隐藏</span></button>
 <button class="r-it" data-act="theme" title="切换深色 / 浅色">${ic('moon')}<span class="nm">深色 / 浅色</span></button>
@@ -1228,7 +1269,6 @@ function listFor(){let a=[...papers.entries()].map(([id,p])=>({...p,id}));
  if(view==='inbox')a=a.filter(p=>!(p.projects||[]).length);
  if(view==='proj')a=a.filter(p=>(p.projects||[]).includes(projView));
  if(view==='library'&&fProj)a=a.filter(p=>(p.projects||[]).includes(fProj));
- if(fDepth)a=a.filter(p=>(p.depth||'unread')===fDepth);
  if(fTags.length)a=a.filter(tagMatch);
  if(q){const t=q.toLowerCase();a=a.filter(p=>[p.title,p.authors,p.key,p.eprint,p.doi,p.journal,p.tags,p.notes].join(' ').toLowerCase().includes(t))}
  const by={added:(x,y)=>(y.added||0)-(x.added||0),year:(x,y)=>String(y.year||'').localeCompare(String(x.year||'')),key:(x,y)=>String(x.key).localeCompare(String(y.key)),checked:(x,y)=>String(x.checked||'').localeCompare(String(y.checked||''))}[sortBy];
@@ -1237,11 +1277,11 @@ function listFor(){let a=[...papers.entries()].map(([id,p])=>({...p,id}));
 function renderLib(){const key='lib:'+view+':'+projView;
  if(main.dataset.v!==key){main.dataset.v=key;main.innerHTML=`<div class="wrap"><div class="mhead">
 <div class="mh-l"><h1 class="mh-title"><span id="vt"></span><span class="mh-n" id="vn"></span></h1>${view==='proj'?`<a class="ghost sm" href="/#p-${esc(projView)}" style="margin:6px 0 0 -10px">${ic('go','sm')}打开项目页</a>`:''}<label class="mh-search">${ic('search')}<input id="q" type="search" placeholder="搜索标题、作者、texkey、arXiv、笔记" aria-label="搜索"><kbd>/</kbd></label></div>
-<div class="mh-c"><div class="segp" role="tablist" aria-label="视图"><button data-act="lv" data-v="table" role="tab">${ic('table','sm')}表格</button><button data-act="lv" data-v="cards" role="tab">${ic('grid','sm')}卡片</button><button data-act="lv" data-v="board" role="tab">${ic('cols','sm')}阅读进度</button></div><div class="mh-status" id="vs"></div></div>
+<div class="mh-c"><div class="segp" role="tablist" aria-label="视图"><button data-act="lv" data-v="table" role="tab">${ic('table','sm')}表格</button><button data-act="lv" data-v="cards" role="tab">${ic('grid','sm')}卡片</button></div><div class="mh-status" id="vs"></div></div>
 <div class="mh-r"><div class="mh-acts"><button class="btn" data-act="copy-list">${ic('copy','sm')}复制 BibTeX</button><button class="pill-dark" data-act="add">${ic('plus','sm')}添加文献</button></div>
-<div class="mh-filt"><button class="in tagbtn" data-act="tagmenu" id="tagBtn" aria-haspopup="dialog"></button>${view==='library'?'<select class="in" id="fProj" aria-label="按项目筛选"></select>':''}<select class="in" id="fDepth" aria-label="按阅读深度筛选"><option value="">全部深度</option>${DEPTH.map(d=>`<option value="${d[0]}">${d[1]}</option>`).join('')}</select><select class="in" id="sortBy" aria-label="排序"><option value="added">最近添加</option><option value="year">年份</option><option value="key">texkey</option><option value="checked">核对最早的在前</option></select></div></div></div>
+<div class="mh-filt"><button class="in tagbtn" data-act="tagmenu" id="tagBtn" aria-haspopup="dialog"></button>${view==='library'?'<select class="in" id="fProj" aria-label="按项目筛选"></select>':''}<select class="in" id="sortBy" aria-label="排序"><option value="added">最近添加</option><option value="year">年份</option><option value="key">texkey</option><option value="checked">核对最早的在前</option></select></div></div></div>
 <div id="tagbar"></div><div id="list"></div><div class="qinline" id="qinline"></div><div id="dash"></div></div>`;
-  $('#q').value=q;$('#fDepth').value=fDepth;$('#sortBy').value=sortBy}
+  $('#q').value=q;$('#sortBy').value=sortBy}
  main.querySelectorAll('.segp button').forEach(b=>{const o=b.dataset.v===libView;b.classList.toggle('on',o);b.setAttribute('aria-selected',o)});
  const fp=$('#fProj');if(fp){fp.innerHTML='<option value="">全部项目</option>'+projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');fp.value=fProj}
  const L=listFor();$('#vt').textContent=viewName();$('#vn').textContent=loaded?`, ${L.length} 篇`:'';
@@ -1254,8 +1294,7 @@ function renderLib(){const key='lib:'+view+':'+projView;
  da.innerHTML=dashHtml(L);
  if(!L.length){el.innerHTML='<p class="empty">没有符合条件的文献。</p>';return}
  if(libView==='cards')el.innerHTML=`<div class="cgrid">${L.map(cardHtml).join('')}</div>`;
- else if(libView==='board')el.innerHTML=boardHtml(L);
- else el.innerHTML=`<div class="tbox"><table class="stack"><thead><tr><th>标题</th><th>texkey</th><th>arXiv</th><th>年</th><th>项目</th><th>阅读深度</th><th>INSPIRE 核对</th></tr></thead><tbody>${L.map(p=>`<tr data-id="${esc(p.id)}" tabindex="0"><td><div class="ttl">${esc(p.title||'无标题')}</div><div class="au">${esc(shortAu(p.authors))}</div>${chipsHtml(p,6)}</td><td class="mono">${esc(p.key)}</td><td class="mono nw">${esc(p.eprint||'')}</td><td class="nw">${esc(p.year||'')}</td><td>${(p.projects||[]).map(x=>projTag(x)).join('')}</td><td class="nw">${tag(DEPTH,p.depth)}</td><td class="nw">${p.checked?esc(p.checked):'<span class="tag c-red">未核对</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+ else el.innerHTML=`<div class="tbox"><table class="stack"><thead><tr><th>标题</th><th>texkey</th><th>arXiv</th><th>年</th><th>项目</th><th>INSPIRE 核对</th></tr></thead><tbody>${L.map(p=>`<tr data-id="${esc(p.id)}" tabindex="0"><td><div class="ttl">${esc(p.title||'无标题')}</div><div class="au">${esc(shortAu(p.authors))}</div>${chipsHtml(p,6)}</td><td class="mono">${esc(p.key)}</td><td class="mono nw">${esc(p.eprint||'')}</td><td class="nw">${esc(p.year||'')}</td><td>${(p.projects||[]).map(x=>projTag(x)).join('')}</td><td class="nw">${p.checked?esc(p.checked):'<span class="tag c-red">未核对</span>'}</td></tr>`).join('')}</tbody></table></div>`;
  typeset(el)}
 
 const link=(u,t)=>/^https:\/\//.test(u||'')?`<a class="lk" href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`:'';
@@ -1276,10 +1315,10 @@ function renderPaper(){const id=openId,p=papers.get(id);main.dataset.v='paper:'+
  const cites=[...mans.values()].map(m=>{const c=(m.cites||[]).find(c=>c.key===p.key);return c?{name:m.name,at:c.at||[]}:null}).filter(Boolean);
  const back=[...papers.values()].flatMap(o=>(o.rel||[]).filter(r=>r.key===p.key).map(r=>({o,r})));
  main.innerHTML=`<div class="wrap narrow">
-<section class="p-hero cc c-${pcol(p)}"><div class="ph-top"><button class="pillbtn" data-act="back">${ic('back','sm')}${esc(viewName())}</button><span class="mb-tag">${esc(lab(DEPTH,p.depth||'unread')[1])}</span><span class="mb-tag">${esc(lab(PUB,p.pub||'arxiv')[1])}</span>${p.year?`<span class="mb-tag">${esc(p.year)}</span>`:''}<span class="grow"></span>${/^https:/.test(ins)?`<a class="ph-a" href="${esc(ins)}" target="_blank" rel="noopener">INSPIRE ${ic('go','sm')}</a>`:''}${ax?`<a class="ph-a" href="${esc(ax)}" target="_blank" rel="noopener">arXiv ${ic('go','sm')}</a>`:''}${p.pdfPath?`<a class="ph-a" href="${esc(readerUrl(openId))}" target="_blank" rel="noopener" title="在阅读器中打开">PDF ${ic('go','sm')}</a>`:''}<button class="ph-a" data-act="del">${ic('trash','sm')}删除</button></div>
+<section class="p-hero cc c-${pcol(p)}"><div class="ph-top"><button class="pillbtn" data-act="back">${ic('back','sm')}${esc(viewName())}</button><span class="mb-tag">${esc(lab(PUB,p.pub||'arxiv')[1])}</span>${p.year?`<span class="mb-tag">${esc(p.year)}</span>`:''}<span class="grow"></span>${/^https:/.test(ins)?`<a class="ph-a" href="${esc(ins)}" target="_blank" rel="noopener">INSPIRE ${ic('go','sm')}</a>`:''}${ax?`<a class="ph-a" href="${esc(ax)}" target="_blank" rel="noopener">arXiv ${ic('go','sm')}</a>`:''}${p.pdfPath?`<a class="ph-a" href="${esc(readerUrl(openId))}" target="_blank" rel="noopener" title="在阅读器中打开">PDF ${ic('go','sm')}</a>`:''}<button class="ph-a" data-act="del">${ic('trash','sm')}删除</button></div>
 ${blk('title',p.title,'无标题','ptitle')}
 <div class="ph-au">${esc(shortAu(p.authors))}${p.journal?' · '+esc(p.journal):''}</div>
-<div class="ph-stats"><span>阅读深度 ${segs(p.depth)} <b>${esc(lab(DEPTH,p.depth||'unread')[1])}</b></span><span>方程卡 <b>${(p.eqs||[]).length}</b></span><span>关联 <b>${(p.rel||[]).length+back.length}</b></span><span>稿件引用 <b>${cites.length}</b></span><span>INSPIRE <b>${p.checked?esc(p.checked):'未核对'}</b></span></div></section>
+<div class="ph-stats"><span>方程卡 <b>${(p.eqs||[]).length}</b></span><span>关联 <b>${(p.rel||[]).length+back.length}</b></span><span>稿件引用 <b>${cites.length}</b></span><span>INSPIRE <b>${p.checked?esc(p.checked):'未核对'}</b></span></div></section>
 <div class="props">
 ${prop('作者',inp('authors',p.authors,'aria-label="作者"'))}
 ${prop('texkey',`<span class="mono ro">${esc(p.key)}</span><button class="ghost sm" data-act="copykey">复制</button>${isApp?'<button class="ghost sm" data-act="inspire-refresh">从 INSPIRE 刷新</button>':''}${link(ins,'INSPIRE ↗')}`)}
@@ -1288,7 +1327,6 @@ ${prop('DOI',inp('doi',p.doi,'class="mono" aria-label="DOI"')+link(doi,'打开 �
 ${prop('期刊',inp('journal',p.journal,'aria-label="期刊"'))}
 ${prop('年份',inp('year',p.year,'aria-label="年份"'))}
 ${prop('发表状态',sel('pub',PUB,p.pub))}
-${prop('阅读深度',sel('depth',DEPTH,p.depth))}
 ${prop('项目',inP.map(x=>projTag(x,true)).join('')+(others.length?`<select data-edit data-act="proj-add" aria-label="归入项目"><option value="">＋ 归入项目</option>${others.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select>`:''))}
 ${prop('INSPIRE 核对',`<input type="date" data-edit data-f="checked" value="${esc(p.checked)}" aria-label="核对日期"><button class="ghost sm" data-act="today">今天已核对</button>`)}
 ${prop('云端链接',inp('drive',p.drive,'placeholder="Google Drive 等网页链接（可选）" aria-label="云端链接"')+link(p.drive,'打开 ↗'))}
@@ -1305,7 +1343,7 @@ ${(p.rel||[]).map((r,i)=>`<div class="rel"><span class="tag c-gray">${esc(lab(RE
 ${back.map(b=>`<div class="rel"><span class="tag c-purple">被标为“${esc(lab(REL,b.r.type)[1])}”</span>${refLink(b.o.key)}</div>`).join('')}
 <div class="row"><input class="in grow" data-edit id="relKey" list="dl-keys" placeholder="另一篇文献的 texkey" aria-label="关联文献 texkey"><select class="in" data-edit id="relType" aria-label="关联类型">${REL.map(r=>`<option value="${r[0]}">${r[1]}</option>`).join('')}</select><button class="btn" data-act="rel-add">添加关联</button></div>
 <h2>稿件引用</h2>
-${cites.length?cites.map(c=>`<div class="rel"><span>${esc(c.name)}</span><span class="mono mut">${esc(c.at.slice(0,6).join(', '))}${c.at.length>6?' …':''}</span></div>`).join(''):'<p class="empty sm">稿件核查里读入的稿件都没有引用它。</p>'}
+${cites.length?cites.map(c=>`<div class="rel"><span>${esc(c.name)}</span><span class="mono mut">${esc(c.at.slice(0,6).join(', '))}${c.at.length>6?' …':''}</span></div>`).join(''):'<p class="empty sm">稿件引用核查里读入的稿件都没有引用它。</p>'}
 <details class="bib"><summary>BibTeX</summary><textarea class="ed mono" data-edit data-f="bibtex" rows="9" aria-label="BibTeX">${esc(p.bibtex)}</textarea></details>
 </div>`;
  typeset(main)}
@@ -1313,31 +1351,41 @@ ${cites.length?cites.map(c=>`<div class="rel"><span>${esc(c.name)}</span><span c
 function editBlock(b){const id=openId,f=b.dataset.f,p=papers.get(id);if(!p)return;const old=String(getField(p,f)??'');
  const ta=document.createElement('textarea');ta.className='ed'+(f.startsWith('eqs.')?' mono':'');ta.dataset.edit='';ta.value=old;ta.rows=f==='title'?2:Math.max(4,old.split('\n').length+1);ta.setAttribute('aria-label','编辑');
  const ph=b.dataset.ph,c=b.dataset.c;b.replaceWith(ta);ta.focus();let done=false;
- const fin=save=>{if(done)return;done=true;let v=save?ta.value:old;if(f==='title')v=v.replace(/\s*\n\s*/g,' ').trim();if(v!==old)setField(id,f,v);
-  ta.insertAdjacentHTML('afterend',blk(f,v,ph,c));const nb=ta.nextElementSibling;ta.remove();typeset(nb)};
+ const show=v=>{ta.insertAdjacentHTML('afterend',blk(f,v,ph,c));const nb=ta.nextElementSibling;ta.remove();typeset(nb)};
+ const fin=async save=>{if(done)return;done=true;let v=save?ta.value:old;if(f==='title')v=v.replace(/\s*\n\s*/g,' ').trim();
+  if(v!==old&&f==='notes'){
+   // the reader may have added excerpts meanwhile: never overwrite them silently
+   let cur=old;try{cur=String((await api('/api/doc/papers/'+encodeURIComponent(id))).doc.notes||'')}catch(e){}
+   if(cur!==old&&cur!==v){
+    const o2=old.replace(/\s+$/,'');if(o2&&cur.startsWith(o2)||!o2){v=o2?v+cur.slice(o2.length):v.replace(/\s+$/,'')+'\n\n'+cur;status('已把别处新加的笔记合并进来')}
+    else{const pick=await notesConflict(v,cur);if(pick==='theirs'){if(navigator.clipboard)navigator.clipboard.writeText(ta.value).catch(()=>{});setField(id,f,cur);show(cur);status('已改用另一处保存的笔记，你刚才写的已复制到剪贴板');return}}}}
+  if(v!==old)setField(id,f,v);show(v)};
  ta.addEventListener('blur',()=>fin(true));
  ta.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();fin(false)}else if(e.key==='Enter'&&(f==='title'||e.metaKey||e.ctrlKey)){e.preventDefault();fin(true)}})}
 
-function cls(k){const p=inLib(k);if(!p)return 0;if(['unread','abstract'].includes(p.depth||'unread'))return 1;if(!p.checked)return 2;return 3}
-function manCard(id,m){const cs=m.cites||[],n=[0,0,0,0];cs.forEach(c=>n[cls(c.key)]++);const o=openMan===id;
+function notesConflict(mine,theirs){return new Promise(res=>{overlay(`<h3>笔记在别处改过了</h3><p class="sub">你开始编辑之后，这篇的笔记在阅读器或另一个窗口里被改过。选择保留哪一份：</p>
+<div class="row end"><button class="btn" id="ncTheirs">用另一处的（把我写的复制到剪贴板）</button><button class="btn pri" id="ncMine">用我刚写的覆盖</button></div>`);
+ ovOnClose=()=>res('theirs');$('#ncMine').onclick=()=>{ovOnClose=null;closeOv();res('mine')};$('#ncTheirs').onclick=()=>{ovOnClose=null;closeOv();res('theirs')}})}
+function cls(k){const p=inLib(k);if(!p)return 0;if(!p.checked)return 1;return 2}
+function manCard(id,m){const cs=m.cites||[],n=[0,0,0];cs.forEach(c=>n[cls(c.key)]++);const o=openMan===id;
  return `<section class="man"><button class="manh" data-act="man-toggle" data-mid="${esc(id)}" aria-expanded="${o}"><span class="ttl">${esc(m.name)}</span><span class="mut">${esc((m.files||[]).join(', '))}${m.updated?' · '+new Date(m.updated).toLocaleDateString('sv-SE'):''}</span><span class="grow"></span>${n.map((x,i)=>x?`<span class="tag c-${CLS[i][1]}">${CLS[i][0]} ${x}</span>`:'').join('')}<span class="mut">共 ${cs.length} 个键</span></button>
-${o?`<div class="bar"><button class="btn" data-act="man-bib" data-mid="${esc(id)}">复制库中条目的 BibTeX</button><button class="btn" data-act="man-missing" data-mid="${esc(id)}">复制缺失的键</button>${isApp&&n[0]?`<button class="btn" data-act="man-fill" data-mid="${esc(id)}">从 INSPIRE 补全缺失的 ${n[0]} 个键</button>`:''}<button class="btn" data-act="man-redo" data-mid="${esc(id)}">重新读入</button><span class="grow"></span><button class="ghost" data-act="man-del" data-mid="${esc(id)}">删除记录</button></div>
-<table class="stack"><thead><tr><th>引用键</th><th>状态</th><th>阅读深度</th><th>INSPIRE 核对</th><th>位置</th></tr></thead><tbody>${[...cs].sort((a,b)=>cls(a.key)-cls(b.key)||a.key.localeCompare(b.key)).map(c=>{const p=inLib(c.key),k=cls(c.key),at=c.at||[];return `<tr${p?` data-id="${esc(idOf(c.key))}" tabindex="0"`:''}><td class="mono">${esc(c.key)}</td><td><span class="tag c-${CLS[k][1]}">${CLS[k][0]}</span></td><td>${p?tag(DEPTH,p.depth):''}</td><td class="nw">${p?esc(p.checked||'—'):''}</td><td class="mono mut">${esc(at.slice(0,3).join(', '))}${at.length>3?` +${at.length-3}`:''}</td></tr>`}).join('')}</tbody></table>`:''}</section>`}
+${o?`<div class="bar"><button class="btn" data-act="man-bib" data-mid="${esc(id)}">复制库中条目的 BibTeX</button><button class="btn" data-act="man-missing" data-mid="${esc(id)}">复制缺失的键</button>${isApp&&n[0]?`<button class="btn" data-act="man-fill" data-mid="${esc(id)}">从 INSPIRE 补全缺失的 ${n[0]} 个键</button>`:''}<button class="btn" data-act="man-redo" data-mid="${esc(id)}">重新读入</button><label class="mut">所属项目 <select data-man-proj="${esc(id)}"><option value="">（未指定）</option>${projects.map(p=>`<option value="${esc(p.id)}"${m.project===p.id?' selected':''}>${esc(p.name)}</option>`).join('')}</select></label><span class="grow"></span><button class="ghost" data-act="man-del" data-mid="${esc(id)}">删除记录</button></div>
+<table class="stack"><thead><tr><th>引用键</th><th>状态</th><th>INSPIRE 核对</th><th>位置</th></tr></thead><tbody>${[...cs].sort((a,b)=>cls(a.key)-cls(b.key)||a.key.localeCompare(b.key)).map(c=>{const p=inLib(c.key),k=cls(c.key),at=c.at||[];return `<tr${p?` data-id="${esc(idOf(c.key))}" tabindex="0"`:''}><td class="mono">${esc(c.key)}</td><td><span class="tag c-${CLS[k][1]}">${CLS[k][0]}</span></td><td class="nw">${p?esc(p.checked||'—'):''}</td><td class="mono mut">${esc(at.slice(0,3).join(', '))}${at.length>3?` +${at.length-3}`:''}</td></tr>`}).join('')}</tbody></table>`:''}</section>`}
 function renderMans(){main.dataset.v='mans';const L=[...mans.entries()].sort((a,b)=>(b[1].updated||0)-(a[1].updated||0));
- main.innerHTML=`<div class="wrap"><h1>稿件核查</h1><p class="sub">读入稿件的 .tex，逐个检查引用键：在不在库里，读到什么深度，有没有对 INSPIRE 核对过。</p>
+ main.innerHTML=`<div class="wrap"><h1>稿件引用核查</h1><p class="sub">读入稿件的 .tex，逐个检查引用键：在不在库里，有没有对 INSPIRE 核对过。</p>
 <div class="bar"><span class="grow"></span><button class="btn pri" data-act="man-new">＋ 读入稿件</button></div>
 ${!loaded?'<p class="empty">正在读取…</p>':L.length?L.map(([id,m])=>manCard(id,m)).join(''):'<p class="empty">还没有核查记录。点“读入稿件”，选择稿件的 .tex 文件。</p>'}</div>`}
 
 function renderConv(){main.dataset.v='conv';let a=[...papers.entries()].filter(([,p])=>CONV.some(([k])=>String((p.conv||{})[k]||'').trim()));if(cProj)a=a.filter(([,p])=>(p.projects||[]).includes(cProj));
  const mode={};CONV.forEach(([k])=>{const c={};a.forEach(([,p])=>{const v=String((p.conv||{})[k]||'').trim();if(v)c[v]=(c[v]||0)+1});const ks=Object.keys(c);mode[k]=ks.length>1?ks.sort((x,y)=>c[y]-c[x])[0]:null});
- main.innerHTML=`<div class="wrap"><h1>约定对照</h1><p class="sub">每行一篇文献，每列一项约定；和本列最常见取值不同的格子标黄。约定在文献页的“约定”一节填写。</p>
+ main.innerHTML=`<div class="wrap"><h1>文献约定对照</h1><p class="sub">每行一篇文献，每列一项约定；和本列最常见取值不同的格子标黄。约定在文献页的“约定”一节填写。</p>
 <div class="bar"><select class="in" id="cProj" aria-label="按项目筛选"><option value="">全部项目</option>${projects.map(p=>`<option value="${esc(p.id)}"${p.id===cProj?' selected':''}>${esc(p.name)}</option>`).join('')}</select></div>
 ${a.length?`<div class="tbox scroll"><table class="conv-t"><thead><tr><th>文献</th>${CONV.map(c=>`<th>${c[1]}</th>`).join('')}</tr></thead><tbody>${a.map(([id,p])=>`<tr data-id="${esc(id)}" tabindex="0"><td><div class="ttl mono">${esc(p.key)}</div></td>${CONV.map(([k])=>{const v=String((p.conv||{})[k]||'').trim();return `<td${mode[k]&&v&&v!==mode[k]?' class="diff"':''}>${esc(v)}</td>`}).join('')}</tr>`).join('')}</tbody></table></div>`:`<p class="empty">${loaded?'还没有记录约定的文献。打开一篇文献，在“约定”一节填写度规符号、荷的归一化等。':'正在读取…'}</p>`}</div>`}
 
 /* ---------- dialogs ---------- */
-const ov=$('#ov');
-function overlay(html){ov.innerHTML=`<div class="dlg" role="dialog" aria-modal="true">${html}</div>`;ov.hidden=false;const f=ov.querySelector('textarea,input:not([type=file]):not([type=checkbox]),button');f&&f.focus()}
-function closeOv(){ov.hidden=true;ov.innerHTML='';ov.onclick=null;if(deferred)refresh()}
+const ov=$('#ov');let ovOnClose=null;
+function overlay(html){if(ovOnClose){const f=ovOnClose;ovOnClose=null;f()}ov.innerHTML=`<div class="dlg" role="dialog" aria-modal="true">${html}</div>`;ov.hidden=false;const f=ov.querySelector('textarea,input:not([type=file]):not([type=checkbox]),button');f&&f.focus()}
+function closeOv(){ov.hidden=true;ov.innerHTML='';ov.onclick=null;if(ovOnClose){const f=ovOnClose;ovOnClose=null;f()}if(deferred)refresh()}
 ov.addEventListener('click',e=>{if(e.target===ov||e.target.closest('[data-x=close]'))closeOv()});
 function confirmDlg(msg,fn){overlay(`<h3>确认</h3><p id="cfm"></p><div class="row end"><button class="btn" data-x="close">取消</button><button class="btn danger" id="cfOk">删除</button></div>`);$('#cfm').textContent=msg;$('#cfOk').addEventListener('click',()=>{closeOv();fn()})}
 async function copy(text,what){if(!text){status('没有可复制的内容',true);return}try{await navigator.clipboard.writeText(text);status('已复制'+what)}catch(e){overlay(`<h3>复制${esc(what)}</h3><p class="sub">浏览器不允许直接写剪贴板，请全选后复制。</p><textarea class="ed mono" rows="12" readonly id="cpT"></textarea><div class="row end"><button class="btn" data-x="close">关闭</button></div>`);const t=$('#cpT');t.value=text;t.focus();t.select()}}
@@ -1346,29 +1394,51 @@ function upsert(x,insp,proj){const f=x.f||{},id=idOf(x.key),ex=papers.get(id);
  const meta={key:x.key,title:clean(f.title),authors:(f.collaboration?clean(f.collaboration)+' Collaboration: ':'')+fmtAuthors(f.author),year:f.year||'',eprint:f.eprint||'',doi:f.doi||'',journal:jr};
  if(x.raw)meta.bibtex=x.raw;if(insp)meta.checked=today();
  if(ex){for(const k in meta)if(meta[k]==='')delete meta[k];if(f.journal&&(ex.pub||'arxiv')==='arxiv')meta.pub='published';if(proj&&!(ex.projects||[]).includes(proj))meta.projects=[...(ex.projects||[]),proj];return patchPaper(id,meta)}
- return setPaper(id,{bibtex:'',checked:'',...meta,pub:f.journal?'published':'arxiv',depth:'unread',projects:proj?[proj]:[],tags:'',drive:'',skeleton:{},conv:{},eqs:[],notes:'',rel:[],added:Date.now()})}
-function addDialog(){const pre=view==='proj'?projView:'';
- overlay(`<h3>添加文献</h3>
-${isApp?`<p class="sub">每行一个 arXiv 号、DOI、texkey 或 INSPIRE 链接，从 INSPIRE 取回 BibTeX。</p><textarea id="idIn" class="ed mono" rows="4" placeholder="2401.01234&#10;gr-qc/9911095&#10;Wald:1999wa&#10;10.1103/PhysRevD.61.084027" aria-label="标识符"></textarea><ul class="res" id="idR"></ul><div class="row"><button class="btn" id="idGo">从 INSPIRE 获取</button><span class="mut" id="idS"></span></div><p class="sub">也可以直接粘贴 BibTeX，或读入 .bib 文件：</p>`:''}
-<textarea id="bibIn" class="ed mono" rows="9" placeholder="@article{Author:2024abc, ...}" aria-label="BibTeX"></textarea>
-<div class="row"><label class="btn file">读入 .bib 文件<input type="file" id="bibFile" accept=".bib,.txt" multiple hidden></label><span id="bibPrev" class="mut"></span></div>
-<label class="chk"><input type="checkbox" id="bibInsp" checked> 来自 INSPIRE，核对日期记为今天</label>
+ return setPaper(id,{bibtex:'',checked:'',...meta,pub:f.journal?'published':'arxiv',projects:proj?[proj]:[],tags:'',drive:'',skeleton:{},conv:{},eqs:[],notes:'',rel:[],added:Date.now()})}
+/* one place to add papers: identifiers, BibTeX and files (.bib, PDF) mixed in one box */
+const arxOfName=n=>{const m=String(n).match(/(\d{4}\.\d{4,5})(v\d+)?/)||String(n).match(/\b([a-z][a-z.-]*(?:\.[A-Z]{2})?)[_/-]?(\d{7})(v\d+)?/);return m?(m[2]&&!m[1].match(/^\d/)?m[1]+'/'+m[2]:m[1]):''};
+const normEp=e=>String(e||'').trim().toLowerCase().replace(/^arxiv:/,'').replace(/v\d+$/,'');
+function splitAdd(text){const es=parseBib(text);let rest=text;for(const x of es)if(x.raw)rest=rest.replace(x.raw,'\n');
+ const lines=rest.split(/[\n,;]+/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('%'));const ids=[],bad=[];for(const l of lines)(ident(l)?ids:bad).push(l);return{es,ids:[...new Set(ids)],bad}}
+function addDialog(files){const pre=view==='proj'?projView:'';const auto=(prefs.autoPdf!==false);const pdfs=[];
+ overlay(`<h3>添加文献</h3><p class="sub">粘贴 arXiv 号、DOI、texkey、INSPIRE 链接或 BibTeX，可以混在一起；标识符一行一个。也可以把 .bib 或 PDF 文件拖进来：PDF 按文件名里的 arXiv 号找到对应条目后复制进 PDF 文件夹。</p>
+<div class="addz" id="addZ"><textarea id="addIn" class="ed mono" rows="8" placeholder="2401.01234&#10;Wald:1999wa&#10;10.1103/PhysRevD.61.084027&#10;@article{Author:2024abc, ...}" aria-label="要添加的文献"></textarea><div class="addz-h">松开即可读入</div></div>
+<div class="row"><label class="btn file">选择 .bib 或 PDF 文件<input type="file" id="addFile" accept=".bib,.txt,.pdf,application/pdf" multiple hidden></label><span id="addPrev" class="mut"></span></div>
+<ul class="res" id="addR"></ul>
 <label class="lab2">归入项目 <select class="in" id="bibProj"><option value="">暂不归入（进收件箱）</option>${projects.map(p=>`<option value="${esc(p.id)}"${p.id===pre?' selected':''}>${esc(p.name)}</option>`).join('')}</select></label>
+<label class="chk"><input type="checkbox" id="addPdf"${auto?' checked':''}> 新加的文献自动从 arXiv 下载 PDF（后台进行，每篇约 3 秒；这个选择会记住，今日 arXiv 加入的文献也按它处理）</label>
+<label class="chk"><input type="checkbox" id="bibInsp" checked> 粘贴的 BibTeX 来自 INSPIRE，核对日期记为今天</label>
 <details><summary>没有 BibTeX 时手动添加</summary><div class="row"><input class="in grow" id="mKey" placeholder="texkey，如 Author:2024abc" aria-label="texkey"><input class="in grow" id="mTitle" placeholder="标题" aria-label="标题"></div></details>
 <div class="row end"><button class="btn" data-x="close">取消</button><button class="btn pri" id="doAdd">添加</button></div>`);
- const ta=$('#bibIn'),pv=$('#bibPrev');
- const upd=()=>{const es=parseBib(ta.value),ex=es.filter(x=>papers.has(idOf(x.key))).length;pv.textContent=es.length?`识别到 ${es.length} 条`+(ex?`，其中 ${ex} 条已在库中（只更新书目信息，笔记不变）`:''):''};
+ const ta=$('#addIn'),pv=$('#addPrev'),ul=$('#addR'),go=$('#doAdd'),Z=$('#addZ');
+ const row=(k,msg,ok)=>{const li=document.createElement('li'),a=document.createElement('span'),m=document.createElement('span');a.className='k mono';a.textContent=k;m.className=ok?'ok':'no';m.textContent=msg;li.append(a,m);ul.append(li);return li};
+ const upd=()=>{const {es,ids,bad}=splitAdd(ta.value),ex=es.filter(x=>papers.has(idOf(x.key))).length,parts=[];
+  if(es.length)parts.push(`BibTeX ${es.length} 条`+(ex?`（${ex} 条已在库中，只更新书目信息）`:''));if(ids.length)parts.push(`标识符 ${ids.length} 个，将从 INSPIRE 获取`);if(pdfs.length)parts.push(`PDF ${pdfs.length} 个`);
+  pv.textContent=parts.join('；')+(bad.length?`。认不出：${bad.slice(0,3).join('、')}${bad.length>3?' 等':''}`:'')};
+ const take=async fl=>{const add=[];for(const f of fl){if(/\.pdf$/i.test(f.name)||f.type==='application/pdf'){const e=arxOfName(f.name);pdfs.push({f,e});
+    if(e){const known=new Set(splitAdd(ta.value).es.map(x=>normEp((x.f||{}).eprint)));if(!known.has(normEp(e))&&!ta.value.split(/\s+/).includes(e))add.push(e)}else row(f.name,'文件名里没有 arXiv 号：先添加文献，再在文献页把这个 PDF 拖进去',false)}
+   else add.push(await f.text())}
+  if(add.length)ta.value=(ta.value.trim()?ta.value.trim()+'\n':'')+add.join('\n');upd()};
  ta.addEventListener('input',upd);
- if(isApp)$('#idGo').onclick=async()=>{const lines=$('#idIn').value.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);if(!lines.length)return;const ul=$('#idR'),st=$('#idS'),go=$('#idGo');ul.textContent='';go.disabled=true;st.textContent='查询中…';
-  const got=await fetchMany(lines,r=>{if(!$('#idR'))return;const li=document.createElement('li'),k=document.createElement('span'),m=document.createElement('span');k.className='k mono';k.textContent=r.raw;m.className=r.key?'ok':'no';m.textContent=r.key?('✓ '+r.key+(r.msg?'（'+r.msg+'）':'')):r.msg;li.append(k,m);ul.append(li);st.textContent='查询中… '+ul.children.length+'/'+lines.length});
-  if(!$('#bibIn'))return;go.disabled=false;st.textContent=got.length?'找到 '+got.length+' 条，已放进下面的 BibTeX 框，确认后点“添加”。':'没有取到任何条目。';
-  if(got.length){ta.value=(ta.value.trim()?ta.value+'\n\n':'')+got.map(x=>x.raw).join('\n\n');upd()}};
- $('#bibFile').addEventListener('change',async e=>{const t=(await Promise.all([...e.target.files].map(f=>f.text()))).join('\n\n');ta.value=(ta.value.trim()?ta.value+'\n\n':'')+t;upd()});
- $('#doAdd').addEventListener('click',async()=>{const es=parseBib(ta.value),k=$('#mKey').value.trim(),tt=$('#mTitle').value.trim(),insp=$('#bibInsp').checked,proj=$('#bibProj').value;
-  if(!es.length&&!k){pv.textContent='没有识别到 BibTeX 条目，也没有填写手动 texkey。';return}
-  closeOv();const all=k?[...es,{key:k,f:{title:tt},raw:''}]:es;
-  for(const x of all)await upsert(x,insp&&!!x.raw,proj);
-  status(`已添加或更新 ${all.length} 条`);if(all.length===1)open(idOf(all[0].key));else refresh()})}
+ $('#addFile').addEventListener('change',e=>take([...e.target.files]));
+ Z.addEventListener('dragover',e=>{if(dragFiles(e)){e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='copy';Z.classList.add('on')}});
+ Z.addEventListener('dragleave',()=>Z.classList.remove('on'));
+ Z.addEventListener('drop',e=>{if(!dragFiles(e))return;e.preventDefault();e.stopPropagation();Z.classList.remove('on');take([...e.dataTransfer.files])});
+ $('#addPdf').addEventListener('change',e=>savePrefs({autoPdf:e.target.checked}));
+ go.addEventListener('click',async()=>{const sp=splitAdd(ta.value),es=sp.es,have=new Set(es.map(x=>normEp((x.f||{}).eprint)).filter(Boolean)),ids=sp.ids.filter(x=>!have.has(normEp(x))),k=$('#mKey').value.trim(),tt=$('#mTitle').value.trim(),insp=$('#bibInsp').checked,proj=$('#bibProj').value,autoPdf=$('#addPdf').checked;
+  if(!es.length&&!ids.length&&!k){pv.textContent='没有识别到可以添加的内容。';return}
+  go.disabled=true;ul.textContent='';let failed=0;const before=new Set(papers.keys());
+  let got=[];if(ids.length){pv.textContent='正在从 INSPIRE 获取…';got=await fetchMany(ids,r=>{if(!$('#addR'))return;if(!r.key)failed++;row(r.raw,r.key?'✓ '+r.key+(r.msg?'（'+r.msg+'）':''):r.msg,!!r.key);pv.textContent=`正在从 INSPIRE 获取… ${ul.children.length}/${ids.length}`})}
+  const all=[...es.map(x=>[x,insp&&!!x.raw]),...got.map(x=>[x,true]),...(k?[[{key:k,f:{title:tt},raw:''},false]]:[])];
+  for(const [x,i] of all)await upsert(x,i,proj);
+  const added=all.map(([x])=>idOf(x.key)),fresh=added.filter(id=>!before.has(id));
+  let up=0;for(const {f,e} of pdfs){if(!e)continue;const hit=[...new Set(added)].find(id=>normEp((papers.get(id)||{}).eprint)===normEp(e))||[...papers.keys()].find(id=>normEp(papers.get(id).eprint)===normEp(e));
+   if(hit){await uploadPdf(hit,f);up++}else{failed++;if($('#addR'))row(f.name,'没有找到 arXiv 号 '+e+' 对应的条目',false)}}
+  let q=0;if(autoPdf){const need=fresh.filter(id=>{const p=papers.get(id);return p&&arxOk(p.eprint)&&!p.pdfPath});if(need.length)try{q=(await api('/api/pdf-queue',{method:'POST',body:{ids:need}})).queued||0}catch(e){}}
+  const msg=`已添加或更新 ${all.length} 条`+(up?`，复制了 ${up} 个 PDF`:'')+(q?`，${q} 篇 PDF 在后台下载`:'')+(failed?`；${failed} 项没有成功`:'');status(msg,!!failed&&!all.length);
+  if(failed||!$('#addR')){if($('#addR')){pv.textContent=msg+'。没成功的见上面的列表。';go.disabled=false;go.textContent='再试一次'}return}
+  closeOv();if(all.length===1)open(idOf(all[0][0].key));else refresh()});
+ if(files&&files.length)take(files);else ta.focus()}
 function manDialog(mid){const m=mid&&mans.get(mid);
  overlay(`<h3>${m?'重新读入稿件':'读入稿件'}</h3><p class="sub">选择稿件的 .tex 文件，列出每个 \\cite 键在库里的状态。文件只在浏览器里解析，只保存引用键和行号。</p>
 <label class="lab2">名称 <input class="in grow" id="mName" value="${esc(m?m.name:'')}" placeholder="如 prd_v11"></label>
@@ -1381,7 +1451,7 @@ function manDialog(mid){const m=mid&&mans.get(mid);
   const all=new Map();for(const [n,t] of srcs)for(const [k,at] of parseCites(t,n)){if(!all.has(k))all.set(k,[]);all.get(k).push(...at)}
   if(!all.size){$('#mPrev').textContent='没有找到 \\cite 命令。';return}
   const name=$('#mName').value.trim()||srcs[0][0],id=mid||('m'+Date.now().toString(36));closeOv();openMan=id;
-  setMan(id,{name,files:srcs.map(s=>s[0]),cites:[...all].map(([key,at])=>({key,at:at.slice(0,50)})),updated:Date.now()});refresh()})}
+  setMan(id,{...((mans.get(id)||{}).project?{project:mans.get(id).project}:{}),name,files:srcs.map(s=>s[0]),cites:[...all].map(([key,at])=>({key,at:at.slice(0,50)})),updated:Date.now()});refresh()})}
 
 /* ---------- events ---------- */
 function open(id){openId=id;render();scrollTo(0,0);loadReading()}
@@ -1398,7 +1468,7 @@ function act(n,a){const id=openId,p=id&&papers.get(id);
  case'eq-del':confirmDlg('删除这张方程卡？',()=>{const eqs=clone(p.eqs||[]);eqs.splice(+a.dataset.i,1);patchPaper(id,{eqs})});break;
  case'rel-add':{const k=$('#relKey').value.trim(),ty=$('#relType').value;if(!k)return;if(k===p.key){status('不能关联到自己',true);return}patchPaper(id,{rel:[...clone(p.rel||[]),{key:k,type:ty}]});break}
  case'rel-del':{const r=clone(p.rel||[]);r.splice(+a.dataset.i,1);patchPaper(id,{rel:r});break}
- case'del':confirmDlg(`删除 ${p.key}？笔记、方程卡和关联会一起删除，无法撤销。`,()=>{openId=null;delPaper(id);render()});break;
+ case'del':confirmDlg(`删除 ${p.key}？笔记、方程卡和关联会一起删除；之后可以在「最近改动」里撤销。`,()=>{openId=null;delPaper(id);render()});break;
  case'settings':infoDlg();break;
  case'lv':libView=a.dataset.v;LS.set('view',libView);renderLib();break;
  case'q-refresh':refreshFromInspire(a.dataset.id);break;
@@ -1410,6 +1480,8 @@ function act(n,a){const id=openId,p=id&&papers.get(id);
  case'inspire-refresh':refreshFromInspire(id);break;
  case'pdf-find':findPdf(p);break;
  case'pdf-pick':pickPdf(openId);break;
+ case'cmdk':if(window.LitCmdk)LitCmdk.open();break;
+ case'history':if(window.LitUndo)LitUndo.open();break;
  case'arxiv-dl':dlArxiv(id);break;
  case'man-fill':{const m=mans.get(a.dataset.mid),miss=(m.cites||[]).filter(c=>!inLib(c.key)).map(c=>c.key);
   overlay(`<h3>从 INSPIRE 补全缺失的键</h3><p class="sub" id="mfS">查询中…</p><ul class="res" id="mfR"></ul><div class="row end"><button class="btn" data-x="close">关闭</button></div>`);
@@ -1418,7 +1490,7 @@ function act(n,a){const id=openId,p=id&&papers.get(id);
  case'man-new':manDialog();break;
  case'man-toggle':openMan=openMan===a.dataset.mid?null:a.dataset.mid;renderMans();break;
  case'man-redo':manDialog(a.dataset.mid);break;
- case'man-del':confirmDlg('删除这条稿件核查记录？文献和 .tex 文件都不受影响。',()=>delMan(a.dataset.mid));break;
+ case'man-del':confirmDlg('删除这条稿件引用核查记录？文献和 .tex 文件都不受影响。',()=>delMan(a.dataset.mid));break;
  case'man-bib':{const m=mans.get(a.dataset.mid),L=(m.cites||[]).map(c=>inLib(c.key)).filter(x=>x&&x.bibtex);copy(L.map(x=>x.bibtex).join('\n\n'),` ${L.length} 条 BibTeX`);break}
  case'man-missing':{const m=mans.get(a.dataset.mid);copy((m.cites||[]).filter(c=>!inLib(c.key)).map(c=>c.key).join('\n'),'缺失的键');break}
  }}
@@ -1429,7 +1501,7 @@ main.addEventListener('click',e=>{const t=e.target,a=t.closest('[data-act]');if(
 main.addEventListener('keydown',e=>{if(e.key!=='Enter')return;const t=e.target;if(t.matches('tr[data-id],.pcard[data-id],.kcard[data-id]'))open(t.dataset.id);else if(t.matches('.blk[data-f]')){e.preventDefault();editBlock(t)}});
 main.addEventListener('input',e=>{if(e.target.id==='q'){q=e.target.value;renderLib()}});
 main.addEventListener('change',e=>{const t=e.target;
- if(t.id==='fProj'){fProj=t.value;renderLib();return}if(t.id==='fDepth'){fDepth=t.value;renderLib();return}if(t.id==='sortBy'){sortBy=t.value;renderLib();return}if(t.id==='cProj'){cProj=t.value;renderConv();return}
+ if(t.id==='fProj'){fProj=t.value;renderLib();return}if(t.id==='sortBy'){sortBy=t.value;renderLib();return}if(t.id==='cProj'){cProj=t.value;renderConv();return}
  if(t.dataset.act==='proj-add'){const p=papers.get(openId);if(p&&t.value)patchPaper(openId,{projects:[...(p.projects||[]),t.value]});t.blur();return}
  const f=t.dataset.f;if(f&&openId&&!t.classList.contains('blk')){const p=papers.get(openId);if(p&&String(getField(p,f)??'')!==t.value)setField(openId,f,t.value)}});
 function renameProj(pid,a){const p=projects.find(x=>x.id===pid);if(!p)return;const inp=document.createElement('input');inp.className='in';inp.dataset.edit='';inp.value=p.name;inp.setAttribute('aria-label','项目名称');a.replaceWith(inp);inp.focus();inp.select();let done=false;
@@ -1437,7 +1509,7 @@ function renameProj(pid,a){const p=projects.find(x=>x.id===pid);if(!p)return;con
   if(save&&v!==p.name){if(v)p.name=v;else if([...papers.values()].some(x=>(x.projects||[]).includes(pid))){status('项目里还有文献，不能删除',true);renderSide();return}else{projects=projects.filter(x=>x.id!==pid);if(view==='proj'&&projView===pid)location.hash='#library'}saveProjects()}
   renderSide();if(view==='proj')refresh()};
  inp.addEventListener('keydown',e=>{if(e.key==='Enter')fin(true);if(e.key==='Escape')fin(false)});inp.addEventListener('blur',()=>fin(true))}
-side.addEventListener('click',e=>{if(e.target.closest('[data-act=railhide]')){setRailHide(!railHideOn());return}const tgb=e.target.closest('[data-act=tagmenu]');if(tgb){e.preventDefault();openTagMenu(tgb);return}const sb=e.target.closest('[data-act=settings],[data-act=add],[data-act=search],[data-act=theme],[data-act=rail]');if(sb){act(sb.dataset.act,sb);return}
+side.addEventListener('click',e=>{if(e.target.closest('[data-act=railhide]')){setRailHide(!railHideOn());return}const tgb=e.target.closest('[data-act=tagmenu]');if(tgb){e.preventDefault();openTagMenu(tgb);return}const sb=e.target.closest('[data-act=settings],[data-act=add],[data-act=search],[data-act=theme],[data-act=rail],[data-act=history],[data-act=cmdk]');if(sb){act(sb.dataset.act,sb);return}
  if(e.target.closest('[data-act=projmenu]')){projMenu(e.target.closest('[data-act=projmenu]'));return}
  if(e.target.closest('[data-act=proj-all]')){showAllProj=!showAllProj;renderSide();return}
  if(e.target.closest('[data-act=proj-new]')){const id='p'+Date.now().toString(36);projects.push({id,name:'新项目'});saveProjects();renderSide();const a=side.querySelector(`[data-pid="${id}"]`);if(a)renameProj(id,a);return}
@@ -1460,7 +1532,8 @@ $('#dls').innerHTML=CONV.map(([k,,o])=>`<datalist id="dl-${k}">${o.map(v=>`<opti
 /* ---------- data ---------- */
 let pulling=false;
 function apply(a){papers=new Map(Object.entries(a.papers||{}));mans=new Map(Object.entries(a.manuscripts||{}));const DEF_ICONS=['🌌','🌊','🔭','📐','🪐','🧮','🌀','⚛️','🧲','💫','🔬','🌠'],hashIcon=id=>{let h=0;for(const c of String(id))h=(h*31+c.charCodeAt(0))>>>0;return DEF_ICONS[h%DEF_ICONS.length]};
- const bp=Object.entries(a.projects||{}).filter(([,v])=>v&&(v.name||v.short)).map(([id,v])=>({id,name:v.short||v.name,full:v.name||'',order:+(v.order??999),color:v.color||'',icon:v.icon||hashIcon(id)})).sort((x,y)=>x.order-y.order||String(x.full).localeCompare(String(y.full)));const l=a.meta&&a.meta.projects&&a.meta.projects.list;projects=bp.length?bp:(Array.isArray(l)?l:[]);if(pendingOpen&&papers.has(pendingOpen)){openId=pendingOpen;pendingOpen=null}if(pendingAdd){pendingAdd=null;setTimeout(addDialog,0)}rev=a.rev||0;loaded=true;note('');refresh()}
+ const bp=Object.entries(a.projects||{}).filter(([,v])=>v&&(v.name||v.short)).map(([id,v])=>({id,name:v.short||v.name,full:v.name||'',order:+(v.order??999),color:v.color||'',icon:v.icon||hashIcon(id)})).sort((x,y)=>x.order-y.order||String(x.full).localeCompare(String(y.full)));prefs=(a.meta&&a.meta.prefs)||{};const l=a.meta&&a.meta.projects&&a.meta.projects.list;projects=bp.length?bp:(Array.isArray(l)?l:[]);if(pendingOpen&&papers.has(pendingOpen)){openId=pendingOpen;pendingOpen=null}if(pendingAdd){pendingAdd=null;setTimeout(addDialog,0)}rev=a.rev||0;loaded=true;note('');refresh()}
+window.__litPull=()=>pull(true);
 async function pull(force){if(pulling)return;pulling=true;try{const r=await api('/api/rev');if(window.LitFeed)LitFeed.poll(r);if(force||r.rev!==rev){const a=await api('/api/all');if(force||inflight===0)apply(a)}note(r.warn||'')}catch(e){note('连不上文献库服务器：'+permMsg(e))}finally{pulling=false}}
 async function init(){try{apply(await api('/api/all'))}catch(e){loaded=true;note('连不上文献库服务器：'+permMsg(e));render()}
  setInterval(()=>{if(!document.hidden)pull()},5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){pull();if(openId)loadReading()}});addEventListener('focus',()=>{if(openId)loadReading()})}

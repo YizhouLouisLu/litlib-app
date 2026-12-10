@@ -58,10 +58,10 @@ final class StartupCheck: NSObject, WKNavigationDelegate {
         panel.querySelector('[data-ag="settings"]').click();
         shortcut(); if (!panel.hidden) throw new Error('shortcut did not close panel');
         shortcut(); if (panel.hidden) throw new Error('shortcut did not open panel');
-        send('把 p1 标为未读');
+        send('/更新 papers p1 {"year": "1999"}');
         await find(() => [...document.querySelectorAll('.ag-msg.it')].some(x=>x.textContent.includes('已执行')));
         let all = await fetch('/api/all').then(r => r.json());
-        if (all.papers.p1.depth !== 'unread') throw new Error('direct operation did not persist');
+        if (all.papers.p1.year !== '1999') throw new Error('direct operation did not persist');
         const select = await find(() => document.querySelector('.ag-modelbar select option[value^="local-test"]')?.parentElement);
         select.value = [...select.options].find(x=>x.value.startsWith('local-test')).value; select.dispatchEvent(new Event('change'));
         await find(() => document.querySelector('.ag-state').hidden);

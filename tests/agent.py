@@ -61,11 +61,13 @@ def test(root, model, backend):
                 raise AssertionError('model job did not finish')
 
             for id, title in [('p1', 'Quantum cosmology'), ('p2', 'Quantum circuits')]:
-                api('/api/doc/papers/' + id, dict(title=title, depth='unread', tags='', notes='PRIVATE_FOR_TEST'), 'PUT')
+                api('/api/doc/papers/' + id, dict(title=title, year='2000', tags='', notes='PRIVATE_FOR_TEST'), 'PUT')
             path = '/api/ai/agent/turn'
-            api(path, {'message': '把 p1 标为已读'}, trusted=False, want=403)
-            res = api(path, {'message': '把 p1 标为已读'})
-            assert res['applied'] and paper('p1')['depth'] == 'read' and not model.prompts, res
+            api(path, {'message': '/更新 papers p1 {"year": "2001"}'}, trusted=False, want=403)
+            res = api(path, {'message': '/更新 papers p1 {"year": "2001"}'})
+            assert res['applied'] and paper('p1')['year'] == '2001' and not model.prompts, res
+            # the reading status was removed: neither a direct command nor a model can set it
+            assert '阅读状态' in api(path, {'message': '/更新 papers p1 {"depth": "read"}'}, want=400).get('error', '')
             api('/api/ai/settings', {'enabled': True, 'providers': [{'id': 'local-test', 'type': 'openai', 'name': 'Test',
                  'model': 'offline', 'baseUrl': 'http://127.0.0.1:%d/v1' % model.server_port}]})
             msg = {'message': '给所有 Quantum 论文加标签 quantum', 'provider': 'local-test', 'share': True}
@@ -80,7 +82,7 @@ def test(root, model, backend):
             api('/api/ai/agent/confirm', {'plan': plan['plan']}, want=400)
             # an unrelated edit does not invalidate a confirmed plan: the same preview is written
             stale = finish(api(path, msg)['job'])
-            api('/api/doc/papers/p3', dict(title='Unrelated', depth='unread', tags=''), 'PUT')
+            api('/api/doc/papers/p3', dict(title='Unrelated', tags=''), 'PUT')
             done = api('/api/ai/agent/confirm', {'plan': stale['plan']})
             assert done['applied'] == 2 and paper('p1')['tags'] == paper('p2')['tags'] == 'quantum', done
             for id in ('p1', 'p2'):
@@ -107,7 +109,7 @@ def test(root, model, backend):
             api('/api/ai/agent/continue', {'next': next}, want=400)
             # whole-library work: the model sees every record in one list and can change all of them with one rule
             for i in range(130):
-                api('/api/doc/papers/bulk-%03d' % i, dict(title='Bulk paper %d' % i, depth='unread', tags='' if i % 2 else 'old'), 'PUT')
+                api('/api/doc/papers/bulk-%03d' % i, dict(title='Bulk paper %d' % i, tags='' if i % 2 else 'old'), 'PUT')
             plan = finish(api(path, dict(msg, message='全库测试：检查全部文献的标签'))['job'])
             assert 'bulk-129' in model.prompts[-1] and 'bulk-000' in model.prompts[-1], 'list query did not cover the library'
             untagged = [i for i, p in api('/api/all')['papers'].items() if not p.get('tags')]

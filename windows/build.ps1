@@ -13,7 +13,7 @@ try {
     New-Item -ItemType Directory -Force $static, (Join-Path $static 'data'), (Join-Path $static 'mathjax') | Out-Null
     Copy-Item server/static/board.html, server/static/index.html, server/static/feed.js, server/static/feed.css, server/static/agent.js, server/static/agent.css $static
     Copy-Item server/static/mathjax/LICENSE, server/static/mathjax/tex-svg-full.js (Join-Path $static 'mathjax')
-    Copy-Item server/static/reader.html, server/static/reader.js, server/static/reader.css $static
+    Copy-Item server/static/reader.html, server/static/reader.js, server/static/reader.css, server/static/graph.js, server/static/undo.js, server/static/cmdk.js $static
     Copy-Item -Recurse server/static/pdfjs $static
     [IO.File]::WriteAllText((Join-Path $static 'data/equations.json'), "[]`n")
     python -m venv (Join-Path $stage 'venv')

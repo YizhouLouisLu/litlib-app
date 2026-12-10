@@ -5,7 +5,6 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const params = new URLSearchParams(location.search);
 const paperId = params.get('id') || '';
 const startPage = parseInt(params.get('page') || '', 10) || 0;
-const DEPTH = [['unread', '未读'], ['abstract', '只读摘要'], ['read', '通读'], ['eqcheck', '方程查过'], ['rederived', '已重推']];
 const EQS = { copied: '抄录', checked: '检查过', rederived: '重推过' };
 
 async function api(path, opt = {}) {
@@ -416,8 +415,6 @@ async function selAction(k) {
 /* ---------------- panel: the paper's notes and equation cards ---------------- */
 let notesBase = '', editing = false, mj = null;
 function setupPanel() {
-  $('#pDepth').innerHTML = DEPTH.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
-  $('#pDepth').addEventListener('change', e => patch({ depth: e.target.value }, '已改阅读状态'));
   $('#pTags').addEventListener('change', e => patch({ tags: e.target.value.trim() }, '已保存标签'));
   const nv = $('#notesView'), ne = $('#notesEd');
   nv.addEventListener('click', e => { const a = e.target.closest('a.pgl'); if (a) { e.preventDefault(); goPage(+a.dataset.page); return } editNotes() });
@@ -449,7 +446,6 @@ function paintPanel() {
   $('#pTitle').textContent = paper.title || paper.key || '';
   const au = String(paper.authors || '').split(', ');
   $('#pMeta').textContent = [au.slice(0, 3).join(', ') + (au.length > 3 ? ' 等' : ''), paper.year, paper.eprint && 'arXiv:' + paper.eprint].filter(Boolean).join(' · ');
-  if (document.activeElement !== $('#pDepth')) $('#pDepth').value = paper.depth || 'unread';
   if (document.activeElement !== $('#pTags')) $('#pTags').value = paper.tags || '';
   if (!editing) {
     notesBase = String(paper.notes || '');

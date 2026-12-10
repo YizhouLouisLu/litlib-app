@@ -15,7 +15,7 @@
     state: '状态', next: '待办', notes: '笔记', note: '备注', goal: '目标', status: '状态', key: '引用键', eprint: 'arXiv', authors: '作者', year: '年份' };
   const DEPTH = { unread: '未读', abstract: '读过摘要', read: '已读', eqcheck: '已核查公式', rederived: '已复现' };
   const SUGGEST = workspace === 'library'
-    ? ['给还没有标签的论文建议标签', '库里和协变相空间有关的论文有哪些？', '今天 arXiv 里哪些值得读？', '把未读论文按项目整理一下']
+    ? ['给还没有标签的论文建议标签', '库里和协变相空间有关的论文有哪些？', '今天 arXiv 里哪些值得读？', '把收件箱里的论文归入合适的项目']
     : ['这个项目下一步该做什么？', '列出卡在“推导”阶段的项目', '哪些论证还没有核查？', '给这个项目加一条待办「核对符号约定」'];
   const TYPE = { codex: '本机 CLI', gemini: '本机 CLI', agy: '本机 CLI', openai: 'API' };
 
@@ -96,7 +96,7 @@
     if ($thread.querySelector('.ag-empty')) $thread.replaceChildren();
     drawMessage(m); persist(); saveChat();
   }
-  /* ---------- conversation history (saved in this Mac's library database, not in backups) ---------- */
+  /* ---------- conversation history (saved in the current database, not in JSON exports) ---------- */
   function saveChat() {
     if (!keepHistory || !history.some(m => m.role === 'user')) return;
     clearTimeout(saveTimer);
@@ -141,7 +141,6 @@
 ${noModel ? '<button type="button" class="ag-primary" data-ag="models">配置模型</button>' : `<div class="ag-chips">${SUGGEST.map(s => `<button type="button" data-ag="suggest">${esc(s)}</button>`).join('')}</div>`}
 <details class="ag-tips"><summary>不经过模型的快捷指令</summary><ul>
 <li><code>收录 2612.01234</code>：把今日 arXiv 里的论文收进文献库</li>
-<li><code>把 Iyer:1994ys 标为已读</code></li>
 <li><code>给 Wald:1999wa 加标签「对象/拟局域荷」</code></li>
 <li><code>把 Iyer:1994ys 归入项目「…」</code></li>
 <li><code>给这个项目加待办「…」</code>、<code>把这个项目的阶段设为「写作」</code></li></ul></details>`;
@@ -238,7 +237,7 @@ ${noModel ? '<button type="button" class="ag-primary" data-ag="models">配置模
         r = await waitJob((await post('continue', { next: r.next })).job, g);
         if (!r || g !== generation) return;
       }
-      if (r.applied !== undefined) { addMessage('agent', r.reply || '已完成。', 'ok'); await refreshWorkspace(); return }
+      if (r.applied !== undefined) { addMessage('agent', r.reply || '已完成。', 'ok'); if (r.journal && window.LitUndo) LitUndo.show(r.journal, r.reply || '已完成'); await refreshWorkspace(); return }
       addMessage('agent', r.reply || (r.plan ? '我准备了下面这些改动，请确认。' : '没有需要改动的地方。'));
       if (r.plan && r.changes && r.changes.length) preview(r);
     } catch (e) {
@@ -288,7 +287,7 @@ ${many ? `<button type="button" class="ag-link" data-ag="more">展开其余 ${n 
       try {
         const d = await post('confirm', { plan: r.plan }); clearProposal();
         if (d.plan && d.changes && d.changes.length) { addMessage('agent', d.reply, 'muted'); preview(d) }   // library changed: confirm the fresh preview
-        else { addMessage('agent', d.reply || '已写入。', 'ok'); await refreshWorkspace() }
+        else { addMessage('agent', d.reply || '已写入。', 'ok'); if (d.journal && window.LitUndo) LitUndo.show(d.journal, d.reply || '已写入'); await refreshWorkspace() }
       }
       catch (e) { clearProposal(); addMessage('agent', '没有写入：' + e.message, 'error') }
       finally { setBusy(false) }
@@ -352,7 +351,7 @@ ${many ? `<button type="button" class="ag-link" data-ag="more">展开其余 ${n 
 <button type="button" class="ag-ic" data-ag="close" title="收起（Esc）" aria-label="收起"><svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div></header>
 <div class="ag-modelbar"><select aria-label="对话模型"></select><button type="button" class="ag-link" data-ag="models">配置模型</button></div>
 <section class="ag-settings" hidden><div class="ag-set-row"><span>打开 / 收起</span><button type="button" class="ag-ghost" data-ag="capture"></button><button type="button" class="ag-link" data-ag="reset">恢复默认</button><button type="button" class="ag-link" data-ag="nokey">不用快捷键</button></div>
-<p class="ag-hint" role="status"></p><label class="ag-set-row"><input type="checkbox" data-ag="keep"> 保存对话历史（存在本机的文献库数据库里，不进备份）</label><div class="ag-set-row ag-consents"></div><p>快捷键只在文献库窗口里有效，项目台和文献页通用。</p></section>
+<p class="ag-hint" role="status"></p><label class="ag-set-row"><input type="checkbox" data-ag="keep"> 保存对话历史（存在当前数据库及 SQLite 备份中，不进 JSON 导出）</label><div class="ag-set-row ag-consents"></div><p>快捷键只在文献库窗口里有效，项目台和文献页通用。</p></section>
 <div class="ag-history" hidden></div><div class="ag-thread" role="log" aria-live="polite"></div>
 <div class="ag-state" hidden><span class="ag-dots"><i></i><i></i><i></i></span><span class="ag-state-t"></span><button type="button" class="ag-link" data-ag="stop">停止</button></div>
 <div class="ag-consent" hidden><div class="ag-consent-t"></div><label><input type="checkbox"> 也发送笔记、项目目标和核查记录的片段</label></div>

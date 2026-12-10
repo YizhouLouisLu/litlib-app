@@ -261,6 +261,48 @@
 @media (max-width:760px){#hbar{display:none}}
 
 .imp-btn.pri{background:var(--pill-on-bg);border-color:var(--pill-on-bg);color:var(--pill-on-ink)}.imp-btn:disabled{opacity:.5}
+
+/* relation graph */
+.page.kg-page { max-width: none; padding: 0 32px 48px; }
+.kg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 6px 0 12px; font-size: 13px; color: var(--ink2); }
+.kg-bar input[type=search] { flex: 0 1 260px; height: 32px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; background: var(--card); color: var(--ink); font: inherit; }
+.kg-bar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
+.kg-bar select { height: 32px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; padding: 0 6px; max-width: 220px; }
+.kg-bar button { height: 32px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; padding: 0 12px; cursor: pointer; }
+.kg-bar button:hover { background: var(--hover2); }
+.kg-bar .kg-n { margin-left: auto; color: var(--ink3); }
+.kg-host { position: relative; border-radius: 18px; background: var(--card); box-shadow: var(--card-shadow); overflow: hidden; }
+.kg-host.kg-big { height: max(460px, calc(100vh - 340px)); }
+.kg-host.kg-small { height: 380px; margin: 6px 0 4px; }
+.kg-root { position: absolute; inset: 0; }
+.kg-canvas { display: block; cursor: grab; touch-action: none; }
+.kg-tip { position: absolute; pointer-events: none; max-width: 300px; background: var(--panel); color: var(--pk); font-size: 12px; line-height: 1.45; padding: 6px 9px; border-radius: 8px; box-shadow: var(--shadow); white-space: pre-line; z-index: 2; }
+.kg-legend { margin: 10px 2px 0; font-size: 12px; color: var(--ink3); line-height: 1.7; }
+.kg-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ink3); margin: 0 4px 0 10px; vertical-align: -1px; }
+.kg-legend i.t { border-radius: 1px; transform: rotate(45deg); background: var(--c-purple); }
+.kg-legend i.m { border-radius: 3px; background: var(--c-peach); }
+.kg-legend i.p { background: var(--c-blue); width: 11px; height: 11px; }
+.kg-legend b { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--accent); margin: 0 4px 0 10px; vertical-align: 3px; }
+.kg-legend b.d { border-top: 2px dashed var(--ink3); }
+.kg-legend b.w { border-top: 3px solid var(--ink3); }
+.kg-rel { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.kg-rel .lchip a { color: inherit; text-decoration: none; }
+.kg-rel .kg-x { border: 0; background: transparent; color: var(--ink3); cursor: pointer; padding: 0 0 0 4px; font: inherit; }
+.kg-rel .kg-x:hover { color: var(--ink); }
+.kg-rel select { border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--ink2); font: inherit; font-size: 13px; padding: 2px 6px; cursor: pointer; }
+.kg-more { font-size: 12.5px; color: var(--ink2); }
+.kg-wrap { position: relative; }
+.kg-fs { position: absolute; top: 14px; right: 14px; z-index: 3; }
+.kg-fsb { height: 30px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); color: var(--ink); font: inherit; font-size: 13px; padding: 0 11px; cursor: pointer; }
+.kg-fsb:hover { background: var(--hover2); }
+.kg-wrap.kg-full { position: fixed; inset: 0; z-index: 55; background: var(--bg); padding: 14px 18px 12px; display: flex; flex-direction: column; }
+.kg-wrap.kg-full .kg-bar { margin-top: 0; }
+.kg-wrap.kg-full .kg-host { flex: 1; height: auto; min-height: 0; margin: 0; }
+.kg-wrap.kg-full .kg-fs { top: 26px; right: 30px; }
+.kg-wrap.kg-full .kg-legend { margin-top: 8px; }
+body.kg-lock { overflow: hidden; }
+body.kg-lock #peek { z-index: 60; }
+.ref-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 </style>
 <script>
 /* Local backend for the 科研项目台 page: window.claude.use('db') served by the 文献库 server (SQLite).
@@ -282,15 +324,14 @@ try { const t = localStorage.getItem('litlib.theme'); if (t) document.documentEl
       });
   }
   window.__api = api;
+  window.__litPull = () => pull(true);
   const today = () => new Date().toLocaleDateString('sv-SE');
   let ALL = null, REV = -1, pending = 0, pulling = false, again = false;
   const subs = {}, errs = {};
-  const D2R = { unread: 'unread', abstract: 'abstract', read: 'read', eqcheck: 'read', rederived: 'read' };
-  const R2D = { '': 'unread', unread: 'unread', abstract: 'abstract', read: 'read' };
   function refOf(p) {
     return { title: p.title || '', authors: p.authors || '', year: p.year || '', arxiv: p.eprint || '', doi: p.doi || '', journal: p.journal || '', key: p.key || '',
-      bib: p.bibFlag === 'mismatch' ? 'mismatch' : (p.checked ? 'checked' : 'unchecked'), read: D2R[p.depth || 'unread'] || 'unread', depth: p.depth || 'unread',
-      projects: p.projects || [], summary: p.summary || '', relevance: p.relevance || '', note: p.notes || '', updatedAt: p.checked || '' };
+      bib: p.bibFlag === 'mismatch' ? 'mismatch' : (p.checked ? 'checked' : 'unchecked'),
+      projects: p.projects || [], summary: p.summary || '', relevance: p.relevance || '', note: p.notes || '', updatedAt: p.checked || '', pdf: p.pdfPath || '', tags: p.tags || '' };
   }
   function docsOf(col) {
     if (!ALL) return [];
@@ -335,7 +376,7 @@ try { const t = localStorage.getItem('litlib.theme'); if (t) document.documentEl
       const key = (data.key || '').trim() || ('ref-' + id), pid = idOfKey(key);
       const doc = { key, title: data.title || '', authors: data.authors || '', year: data.year || '', eprint: data.arxiv || '', doi: data.doi || '', journal: data.journal || '',
         bibtex: '', checked: data.bib === 'checked' ? today() : '', bibFlag: data.bib === 'mismatch' ? 'mismatch' : '', pub: data.journal ? 'published' : 'arxiv',
-        depth: R2D[data.read || ''] || 'unread', projects: data.projects || [], tags: '', drive: '', skeleton: {}, conv: {}, eqs: [], notes: data.note || '', rel: [],
+        projects: data.projects || [], tags: '', drive: '', skeleton: {}, conv: {}, eqs: [], notes: data.note || '', rel: [],
         summary: data.summary || '', relevance: data.relevance || '', added: Date.now() };
       if (ALL) { ALL.papers = ALL.papers || {}; ALL.papers[pid] = doc; }
       return api('/api/doc/papers/' + encodeURIComponent(pid), { method: 'PUT', body: doc });
@@ -350,10 +391,21 @@ try { const t = localStorage.getItem('litlib.theme'); if (t) document.documentEl
       else if (data.bib === 'mismatch') { set('bibFlag', 'mismatch'); set('checked', ''); }
       else { set('checked', ''); set('bibFlag', ''); }
     }
-    if ('read' in data && D2R[cur.depth || 'unread'] !== (data.read || 'unread')) set('depth', R2D[data.read || ''] || 'unread');
     if (!Object.keys(ch).length) return Promise.resolve({});
+    const base = String(cur.notes || '');
     Object.assign(cur, ch);
-    return api('/api/doc/papers/' + encodeURIComponent(id), { method: 'PATCH', body: ch });
+    if (!('notes' in ch)) return api('/api/doc/papers/' + encodeURIComponent(id), { method: 'PATCH', body: ch });
+    // notes: the reader may have appended excerpts since this page loaded; never overwrite them silently
+    return api('/api/doc/papers/' + encodeURIComponent(id)).then(r => {
+      const srv = String((r && r.doc && r.doc.notes) || ''), b0 = base.replace(/\s+$/, '');
+      if (srv !== base && srv !== ch.notes) {
+        if (!b0 || srv.startsWith(b0)) ch.notes = b0 ? ch.notes + srv.slice(b0.length) : String(ch.notes).replace(/\s+$/, '') + '\n\n' + srv;
+        else ch.notes = String(ch.notes).replace(/\s+$/, '') + '\n\n——（另一处保存的版本，请合并后删去这段）——\n' + srv;
+        cur.notes = ch.notes;
+        if (typeof window.__toast === 'function') window.__toast('笔记在阅读器或文献库里也改过，两边的内容都保留了');
+      }
+      return api('/api/doc/papers/' + encodeURIComponent(id), { method: 'PATCH', body: ch });
+    }, () => api('/api/doc/papers/' + encodeURIComponent(id), { method: 'PATCH', body: ch }));
   }
   const db = {
     collection(col) {
@@ -370,7 +422,7 @@ try { const t = localStorage.getItem('litlib.theme'); if (t) document.documentEl
             delete() {
               const c = col === 'refs' ? 'papers' : col;
               if (ALL && ALL[c]) delete ALL[c][id];
-              return write(api('/api/doc/' + c + '/' + encodeURIComponent(id), { method: 'DELETE' }));
+              return write(api('/api/doc/' + c + '/' + encodeURIComponent(id), { method: 'DELETE' })).then(r => { if (r && r.journal && window.LitUndo) LitUndo.show(r.journal, '已删除'); return r; });
             }
           };
         },
@@ -434,6 +486,8 @@ window.MathJax = {
 window.MathJax.tex.macros = { GN: '{G_{\\mathrm{N}}}', dd: '{\\mathrm d}', extd: '{\\mathrm{d}\\!}', ord: ['{\\mathcal{O}(#1)}', 1], tcr: ['{\\color{red}{#1}}', 1], tcb: ['{\\color{blue}{#1}}', 1] };
 </script>
 <script src="/static/mathjax/tex-svg-full.js" async></script>
+<script src="/static/graph.js"></script>
+<script src="/static/undo.js"></script>
 <style>
 /* Notion-style workspace: left sidebar of pages, a centred page column, database views (board / table), right side-peek for records. */
 :root {
@@ -1247,13 +1301,12 @@ li.done .mb-ck .ic, .mb-ck[aria-pressed="true"] .ic { opacity: 1; }
 const STAGES = [['idea', '构思', 'gray'], ['derive', '推导', 'orange'], ['write', '写作', 'yellow'], ['review', '内部审阅', 'purple'], ['submit', '投稿/审稿', 'blue'], ['done', '完成', 'green'], ['paused', '搁置', 'default']];
 const LEVELS = [['verified', '已独立验证', 'green', '独立计算或检查覆盖了该结论（写明范围）'], ['derived', '已推导', 'blue', '推导完成，尚未独立核对'], ['inspected', '仅检视', 'yellow', '读过或看过推导，未重新推导'], ['conjecture', '猜想', 'purple', '尚无推导，或是目标陈述'], ['failed', '有误', 'red', '检查未通过或已被否定']];
 const SUB_STAGES = [['prep', '准备投稿', 'gray'], ['submitted', '已投稿', 'blue'], ['review', '审稿中', 'yellow'], ['revising', '修回中', 'orange'], ['accepted', '已接收', 'green'], ['rejected', '被拒', 'red']];
-const READ = [['', '未标注', 'default'], ['unread', '待读', 'gray'], ['abstract', '仅读摘要', 'orange'], ['read', '已读全文', 'green']];
 const BIB = [['unchecked', '未核对', 'yellow'], ['checked', '已核对 INSPIRE', 'green'], ['mismatch', '条目有出入', 'red']];
 const RSTAT = [['open', '待处理', 'red'], ['revised', '已修改稿件', 'green'], ['rebutted', '拟反驳', 'purple'], ['answered', '已写回复', 'blue']];
 const RKIND = [['major', '主要', 'orange'], ['minor', '次要', 'gray']];
 const EQ_STATUS = [['checked', '机检·正文一致', 'green', '机检过，且 v2 正文与被检版本一致（忽略空白、\\label、\\boxed、颜色与 \\left/\\right）'], ['cosmetic', '机检·仅排版差异', 'blue', '机检过；与被检版本只差花括号等排版（自动判断，花括号差异理论上可能改变分式结构）'], ['confirmed', '人工确认等价', 'purple', '正文改过，但已人工确认与被检版本数学上等价'], ['stale', '检查后已改动', 'orange', '检查针对的是旧版本或旧正文，v2 正文已改，需复核或确认等价'], ['hand', '仅手算', 'yellow', '有手算或笔记推导，没有机检'], ['input', '仅作输入/定义', 'gray', '检查脚本把它当作输入或定义使用，没有独立验证'], ['none', '未检查', 'default', '没有找到覆盖它的检查（按标签或 ≥85% 文本相似度匹配）'], ['failed', '检查未通过', 'red', '检查发现错误']];
 const CONV_STATUS = [['ok', '各版本一致', 'green'], ['declared', '稿件已说明', 'blue'], ['mismatch', '版本间不一致', 'orange'], ['stale-doc', '说明文档过时', 'yellow'], ['open', '待确认', 'red']];
-const LISTS = { stage_projects: STAGES, stage_subs: SUB_STAGES, level: LEVELS, read: READ, bib: BIB, status: RSTAT, kind: RKIND, eqstatus: EQ_STATUS, convstatus: CONV_STATUS };
+const LISTS = { stage_projects: STAGES, stage_subs: SUB_STAGES, level: LEVELS, bib: BIB, status: RSTAT, kind: RKIND, eqstatus: EQ_STATUS, convstatus: CONV_STATUS };
 const EMOJI = ['📄', '🌌', '🌊', '🧭', '🔺', '📐', '⚖️', '🧪', '📈', '🔭', '🧮', '🌀', '💫', '🪐', '⚛️', '🧲', '📊', '📝', '📚', '🗂️', '🎯', '🔬', '🌐', '♾️', '🕳️', '🌠', '🧊', '💡', '🛰️', '🧱', '🔗', '🌿'];
 const DEF_ICONS = ['🌌', '🌊', '🔭', '📐', '🪐', '🧮', '🌀', '⚛️', '🧲', '💫', '🔬', '🌠'];
 
@@ -1316,6 +1369,7 @@ const byOrder = (a, b) => (+(a.order ?? 999)) - (+(b.order ?? 999)) || String(a.
 function hashIcon(id) { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return DEF_ICONS[h % DEF_ICONS.length]; }
 const pIcon = p => (p && p.icon) || (p ? hashIcon(p.id) : '📄');
 const pName = p => (p && (p.short || p.name)) || '无标题';
+window.__toast = m => toast(m);
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 3200); }
 function opt(list, v) { return list.find(o => o[0] === (v == null ? '' : v)); }
 function tagHtml(list, v) {
@@ -1380,7 +1434,7 @@ const STD_CHECKS = venue => {
 const BLANK = {
   projects: () => ({ name: '', stage: 'idea', venue: '', version: '', path: '', goal: '', next: [], milestones: [], order: S.projects.length + 1 }),
   claims: () => ({ text: '', level: 'derived', project: pf || '', scope: '', evidence: '', tool: '' }),
-  refs: () => ({ title: '', authors: '', year: '', arxiv: '', doi: '', journal: '', key: '', bib: 'unchecked', read: '', projects: pf ? [pf] : [], summary: '', relevance: '', note: '' }),
+  refs: () => ({ title: '', authors: '', year: '', arxiv: '', doi: '', journal: '', key: '', bib: 'unchecked', projects: pf ? [pf] : [], summary: '', relevance: '', note: '' }),
   conventions: () => ({ topic: '', statement: '', source: '', convstatus: 'open', note: '', project: pf || '', order: S.conventions.length + 1 }),
   subs: () => ({ title: '', project: pf || '', venue: '', stage: 'prep', submitted: '', manuscript: '', checklist: STD_CHECKS(''), referee: [], log: [] })
 };
@@ -1430,7 +1484,7 @@ function render(force) {
   const ps = $('#peek .peek-scroll'); const ptop = ps ? ps.scrollTop : 0;
   const focusId = document.activeElement && document.activeElement.id;
   const inner = saveInnerScroll(), mainH = $('#main').offsetHeight;
-  renderSide(); renderCrumbs(); renderMain(); renderUrgent(); renderPeek();
+  renderSide(); renderCrumbs(); renderMain(); renderUrgent(); renderPeek(); mountGraphs();
   if (keepHeight && keepHeight.route === location.hash) $('#main').style.minHeight = Math.max(keepHeight.h || 0, mainH) + 'px';
   else { keepHeight = null; $('#main').style.minHeight = ''; }
   sc.scrollTop = top; const ps2 = $('#peek .peek-scroll'); if (ps2) ps2.scrollTop = ptop;
@@ -1482,6 +1536,7 @@ const RVI = {
   dash: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   book: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/>',
   go: '<path d="M7 17 17 7M8 7h9v9"/>',
+  graph: '<circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="17" r="3"/><path d="M8.2 8.3 10.6 14.4M16.3 7.4 13.4 14.6M8.4 6.8 16 6.2"/>',
   sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m15 10-2 2 2 2"/>'
 };
 const rvi = k => `<svg class="rv-ic" viewBox="0 0 24 24" aria-hidden="true">${RVI[k] || ''}</svg>`;
@@ -1504,9 +1559,10 @@ function renderSide() {
   ${item('home', 'home', '总览')}
   ${item('projects', 'folder', '项目', S.projects.length)}
   ${item('claims', 'flask', '结论验证账本', S.claims.length)}
-  ${item('equations', 'sigma', '方程覆盖', S.equations.length ? eqN(S.equations) : '')}
-  ${item('conventions', 'ruler', '约定表', S.conventions.length)}
+  ${item('equations', 'sigma', '稿件方程核对', S.equations.length ? eqN(S.equations) : '')}
+  ${item('conventions', 'ruler', '项目约定', S.conventions.length)}
   ${item('submissions', 'send', '投稿与审稿', S.subs.length)}
+  ${item('graph', 'graph', '关系图')}
   <div class="rv-sep"></div>
   ${wide ? `<div class="rv-sh"><span>项目页面</span><button class="rv-mini" data-act="new" data-col="projects" title="新建项目">＋</button></div>
   ${act.map(prow).join('') || '<p class="rv-hint">还没有进行中的项目。</p>'}
@@ -1755,7 +1811,7 @@ window.__railHideToast = t => toast(t);
 
 document.addEventListener('keydown', e => { const m = $('#pmenu'); if (e.key === 'Escape' && m && !m.hidden) { m.hidden = true; e.stopPropagation(); } }, true);
 
-const ROUTE_META = { home: ['🏠', '总览'], projects: ['🗂️', '项目'], claims: ['🧪', '结论验证账本'], references: ['📚', '文献与引用核对'], submissions: ['📮', '投稿与审稿'], equations: ['📐', '方程覆盖'], conventions: ['📏', '约定表'] };
+const ROUTE_META = { home: ['🏠', '总览'], projects: ['🗂️', '项目'], claims: ['🧪', '结论验证账本'], references: ['📚', '项目文献'], submissions: ['📮', '投稿与审稿'], equations: ['📐', '稿件方程核对'], conventions: ['📏', '项目约定'], graph: ['🕸', '关系图'] };
 function renderCrumbs() {
   let h = `<a href="#home">科研项目台</a>`;
   if (route.v === 'project') { const p = findItem('projects', route.id); h += `<span class="sep">/</span><a href="#projects">🗂️ 项目</a><span class="sep">/</span><a href="#p-${esc(route.id)}">${esc(pIcon(p))} ${esc(p ? (p.name || '无标题') : '未找到')}</a>`; }
@@ -1832,6 +1888,7 @@ function renderMain() {
   else if (route.v === 'equations') h = viewEquations();
   else if (route.v === 'conventions') h = viewConventions();
   else if (route.v === 'project') h = viewProjectPage(route.id);
+  else if (route.v === 'graph') h = viewGraph();
   else h = viewHome();
   m.innerHTML = h;
 }
@@ -1928,8 +1985,7 @@ const inspireUrl = r => 'https://inspirehep.net/literature?q=' + encodeURICompon
 function refCols(compact) {
   const cols = [
     { h: '标题', ic: 'text', cell: r => titleCell(esc(r.title) || '<span class="ph">无标题</span>', esc([r.authors, r.year, r.journal].filter(Boolean).join(' · '))) },
-    { h: '条目核对', ic: 'sel', w: 140, cell: r => selCell('bib', tagHtml(BIB, r.bib || 'unchecked')) },
-    { h: '阅读', ic: 'sel', w: 110, cell: r => selCell('read', tagHtml(READ, r.read || '')) }
+    { h: 'INSPIRE 核对', ic: 'sel', w: 140, cell: r => selCell('bib', tagHtml(BIB, r.bib || 'unchecked')) }
   ];
   if (!compact) cols.push({ h: 'INSPIRE citekey', ic: 'hash', w: 170, cls: 'small', cell: r => r.key ? `<span class="mono">${esc(r.key)}</span>` : '' });
   cols.push({ h: 'arXiv', ic: 'link', w: 150, cls: 'small', cell: r => r.arxiv ? `<a class="mono" href="${esc(arxivUrl(r.arxiv))}" target="_blank" rel="noopener">${esc(r.arxiv)}</a>` : '' });
@@ -1943,7 +1999,7 @@ function viewRefs() {
   const q = qs.references;
   const R = S.refs.filter(r => (!pf || (r.projects || []).includes(pf)) && textMatch(q, r.title, r.authors, r.key, r.arxiv, r.note, r.journal))
     .sort((a, b) => (a.bib === 'checked') - (b.bib === 'checked') || String(a.year || '').localeCompare(String(b.year || '')));
-  return `<div class="page wide">${pageHead('📚', '文献与引用核对', 'citekey 以 INSPIRE 为准；条目逐条核对作者、期刊、卷页与 eprint。')}${notice()}${dbBar('references', ['table'], 'refs', { extra: '<button class="chip" data-x="bib-imp">📥 导入 BibTeX</button><button class="chip" data-x="bib-exp">📤 导出 .bib</button>' })}${dbTable('references', 'refs', refCols(false), R, { minw: 1240 })}</div>`;
+  return `<div class="page wide">${pageHead('📚', '项目文献', 'citekey 以 INSPIRE 为准；条目逐条核对作者、期刊、卷页与 eprint。')}${notice()}${dbBar('references', ['table'], 'refs', { extra: '<button class="chip" data-x="bib-imp">📥 导入 BibTeX</button><button class="chip" data-x="bib-exp">📤 导出 .bib</button>' })}${dbTable('references', 'refs', refCols(false), R, { minw: 1240 })}</div>`;
 }
 
 function subCard(s) {
@@ -2018,7 +2074,7 @@ function viewEquations() {
   const groups = [];
   E.forEach(e => { const s = secOf(e); let g = groups[groups.length - 1]; if (!g || g.s !== s) { g = { s, items: [] }; groups.push(g); } g.items.push(e); });
   const extra = `<button class='chip ${EQF.sec ? 'on' : ''}' data-act='eqf-sec'>${ic('filter')}章节${EQF.sec ? '：' + esc(EQF.sec.slice(0, 26)) : ''}</button>`;
-  return `<div class='page wide'>${pageHead('📐', '方程覆盖', '稿件里每个编号方程被哪些检查覆盖、检查之后正文有没有改过。点开一行可对照被检版本的正文；状态可以手动改，例如确认等价后改为“人工确认等价”。')}
+  return `<div class='page wide'>${pageHead('📐', '稿件方程核对', '稿件里每个编号方程被哪些检查覆盖、检查之后正文有没有改过。点开一行可对照被检版本的正文；状态可以手动改，例如确认等价后改为“人工确认等价”。')}
     ${notice()}
     ${eqLoad === 'err' ? `<div class='callout warn'><span class='ce'>⚠️</span><div>读不到方程数据文件 data/equations.json。</div></div>` : eqLoad === 'pending' ? `<div class='callout'><span class='ce'>⏳</span><div>正在载入方程数据…</div></div>` : ''}
     ${ms.length ? `<div class='callout'><span class='ce'>📄</span><div>数据对应 <span class='mono'>${ms.map(esc).join('；')}</span>。稿件再改后，请用原来的生成工具更新方程数据。</div></div>` : ''}
@@ -2042,7 +2098,7 @@ function convCols(compact) {
 function viewConventions() {
   const q = qs.conventions;
   const Cv = S.conventions.filter(c => inPf(c.project) && textMatch(q, c.topic, c.statement, c.source, c.note)).sort((a, b) => (+a.order || 0) - (+b.order || 0));
-  return `<div class='page wide'>${pageHead('📏', '约定表', CONV_STATUS.map(s => `<span class='tag t-${s[2]}'>${esc(s[1])}</span>`).join(' ') + ` <span style='margin-left:4px'>号差、曲率、法向取向、归一化等约定，以及它们在稿件各版本和所引文献之间是否一致。</span>`)}${notice()}${dbBar('conventions', ['table'], 'conventions')}${dbTable('conventions', 'conventions', convCols(false), Cv, { minw: 1150 })}</div>`;
+  return `<div class='page wide'>${pageHead('📏', '项目约定', CONV_STATUS.map(s => `<span class='tag t-${s[2]}'>${esc(s[1])}</span>`).join(' ') + ` <span style='margin-left:4px'>号差、曲率、法向取向、归一化等约定，以及它们在稿件各版本和所引文献之间是否一致。</span>`)}${notice()}${dbBar('conventions', ['table'], 'conventions')}${dbTable('conventions', 'conventions', convCols(false), Cv, { minw: 1150 })}</div>`;
 }
 function peekEquation(it) {
   const st = opt(EQ_STATUS, eqSt(it)), au = opt(EQ_STATUS, it.autoStatus), ref = it.ref, hint = it.hint;
@@ -2103,6 +2159,7 @@ function viewProjectPage(id) {
       ${prop('当前版本', 'hash', pin('version', p.version, '空', 'mono'))}
       ${prop('路径 / 仓库', 'link', `<textarea class="pv auto mono" data-bind="path" rows="1" placeholder="空">${esc(p.path || '')}</textarea>`)}
       ${prop('排序', 'num', `<input class="pv mono" data-bind="order" data-num value="${esc(p.order ?? '')}" placeholder="空" inputmode="decimal">`)}
+      ${prop('相关项目', 'link', kgRelHtml(p))}
       ${prop('最后更新', 'clock', pro(p.updatedAt))}
     </div>
     ${aiPanel(p)}
@@ -2115,10 +2172,12 @@ function viewProjectPage(id) {
     ${todosHtml('milestones', ms, 'mile', { addLabel: '新建里程碑' })}
     <div class="h3">🧪 结论 <span class="sub">${C.length}</span></div>
     ${tableHtml('claims', claimCols(true), C, { minw: 720, preset: { project: id } })}
-    <div class="h3">📐 方程覆盖 <span class="sub">${eqN(Eq)}</span></div>
-    ${Eq.length ? eqSummary(Eq, false) + `<a class='bnew' href='#equations' data-act='eq-proj' data-pid='${esc(id)}'>${ic('list')}打开方程覆盖表</a>` : `<div class='empty'>还没有方程记录。</div>`}
+    <div class="h3">📐 稿件方程核对 <span class="sub">${eqN(Eq)}</span></div>
+    ${Eq.length ? eqSummary(Eq, false) + `<a class='bnew' href='#equations' data-act='eq-proj' data-pid='${esc(id)}'>${ic('list')}打开稿件方程核对表</a>` : `<div class='empty'>还没有方程记录。</div>`}
     <div class="h3">📏 约定 <span class="sub">${Cv.length}</span></div>
     ${tableHtml('conventions', convCols(true), Cv, { minw: 720, preset: { project: id } })}
+    <div class="h3">🕸 关系 <span class="sub"><a class="kg-more" href="#graph" data-kgfocus="${esc(id)}">在总图中查看</a></span></div>
+    <div class="kg-wrap${KGFULL === 'p:' + id ? ' kg-full' : ''}" data-kgwrap="p:${esc(id)}"><div class="kg-fs">${kgFullBtn('p:' + id)}</div><div class="kg-host kg-small" data-kg="p:${esc(id)}"></div></div>
     <div class="h3">📚 文献 <span class="sub">${R.length}</span></div>
     ${tableHtml('refs', refCols(true), R, { minw: 720, preset: { projects: [id] } })}
     <div class="h3">📮 投稿 <span class="sub">${Sb.length}</span></div>
@@ -2132,14 +2191,15 @@ function viewProjectPage(id) {
 }
 
 /* ---------------- side peek ---------------- */
-function openPeek(col, id) { if (col === 'refs') { location.href = '/library#paper-' + encodeURIComponent(id); return; } peek = { col, id }; pushRecent(col, id); render(true); }
+const refReaderUrl = it => '/reader/' + encodeURIComponent(String(it.title || it.key || 'PDF').replace(/\s+/g, ' ').slice(0, 80)) + '?id=' + encodeURIComponent(it.id);
+function openPeek(col, id) { peek = { col, id }; pushRecent(col, id); render(true); }
 function closePeek() { peek = null; render(true); }
 function renderPeek() {
   const el = $('#peek');
   if (!peek) { el.hidden = true; el.innerHTML = ''; return; }
   const it = findItem(peek.col, peek.id);
   if (!it) { if (dbState === 'ok') { peek = null; el.hidden = true; } return; }
-  const where = { claims: '🧪 结论验证账本', refs: '📚 文献与引用核对', subs: '📮 投稿与审稿', equations: '📐 方程覆盖', conventions: '📏 约定表' }[peek.col];
+  const where = { claims: '🧪 结论验证账本', refs: '📚 项目文献', subs: '📮 投稿与审稿', equations: '📐 稿件方程核对', conventions: '📏 项目约定' }[peek.col];
   let body = '';
   if (peek.col === 'claims') {
     const lv = opt(LEVELS, it.level);
@@ -2164,14 +2224,14 @@ function renderPeek() {
         ${prop('arXiv', 'link', pin('arxiv', it.arxiv, '空', 'mono') + (it.arxiv ? `<a class="ib" href="${esc(arxivUrl(it.arxiv))}" target="_blank" rel="noopener" title="在 arXiv 打开">${ic('rel')}</a>` : ''))}
         ${prop('DOI', 'link', pin('doi', it.doi, '空', 'mono') + (it.doi ? `<a class="ib" href="https://doi.org/${esc(it.doi)}" target="_blank" rel="noopener" title="打开 DOI">${ic('rel')}</a>` : ''))}
         ${prop('INSPIRE citekey', 'hash', pin('key', it.key, '从 INSPIRE 复制，不要手写', 'mono') + (it.key ? `<button class="ib" data-act="copy-cite" title="复制 \\cite{}">${ic('copy')}</button>` : ''))}
-        ${prop('条目核对', 'sel', psel('refs', 'bib', it.bib || 'unchecked'))}
-        ${prop('阅读', 'sel', psel('refs', 'read', it.read || ''))}
+        ${prop('INSPIRE 核对', 'sel', psel('refs', 'bib', it.bib || 'unchecked'))}
         ${prop('关联项目', 'rel', `<button class="pv sel" data-multi="projects">${(it.projects || []).map(relHtml).join('') || '<span class="ph">空</span>'}</button>`)}
         ${prop('内容', 'text', ed(it.summary, 'data-bind="summary"', '这篇文章做了什么、主要结果', 'pv'))}
         ${prop('与本项目的联系', 'text', ed(it.relevance, 'data-bind="relevance"', '本项目在哪里引用、依赖它的哪条结果、说法是否一致', 'pv'))}
         ${prop('备注', 'text', ed(it.note, 'data-bind="note"', '用在哪条结论、哪个方程', 'pv'))}
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><a class="btn" href="${esc(inspireUrl(it))}" target="_blank" rel="noopener">${ic('search')}在 INSPIRE 查这条</a>${it.arxiv ? `<a class="btn" href="${esc(arxivUrl(it.arxiv))}" target="_blank" rel="noopener">${ic('rel')}arXiv 页面</a>` : ''}</div>`;
+      ${it.tags ? `<div class="ref-tags">${String(it.tags).split(/\s*[,，;；]\s*/).filter(Boolean).map(t => `<span class="tag t-gray">${esc(t.includes('/') ? t.slice(t.indexOf('/') + 1) : t)}</span>`).join('')}</div>` : ''}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${it.pdf ? `<a class="btn" href="${esc(refReaderUrl(it))}" target="_blank" rel="noopener">${ic('text')}阅读 PDF</a>` : ''}<a class="btn" href="/library#paper-${encodeURIComponent(it.id)}">${ic('rel')}在文献库中打开</a><a class="btn" href="${esc(inspireUrl(it))}" target="_blank" rel="noopener">${ic('search')}在 INSPIRE 查这条</a>${it.arxiv ? `<a class="btn" href="${esc(arxivUrl(it.arxiv))}" target="_blank" rel="noopener">${ic('rel')}arXiv 页面</a>` : ''}</div>`;
     body += backlinks('refs', it.id);
   } else if (peek.col === 'equations') {
     body = peekEquation(it) + backlinks('eqs', it.id);
@@ -2289,9 +2349,9 @@ document.addEventListener('click', e => {
     if (act === 'peek-menu' && peek && peek.col === 'equations') { const it = findItem('equations', peek.id); openMenu(a, { items: () => [{ v: 'reset', html: `${ic('close')}清除手动状态与备注` }], onPick: () => patch('equations', it.id, { eqstatus: it.autoStatus, note: '' }, true) }); return; }
     if (act === 'peek-menu') { const it = findItem(peek.col, peek.id); openMenu(a, { items: () => [{ v: 'del', html: `${ic('trash')}删除`, danger: true }], onPick: () => confirmDelete(a, peek.col, peek.id, (it.title || it.text || it.topic || eqNums(it) || '无标题').slice(0, 24)) }); return; }
     if (act === 'page-menu') {
-      const items = [{ v: 'cmdk', html: `${ic('search')}搜索<span class="kbd" style="margin-left:auto">${isMac ? '⌘K' : 'Ctrl K'}</span>` }, { v: 'report', html: '📄 生成进展报告' }, { v: 'bibimp', html: '📥 添加文献 / 导入 BibTeX（文献库）' }, { v: 'boardimp', html: '📥 从 claude.ai 项目台导入' }, { v: 'folders', html: '📁 数据与 PDF 文件夹…' }, { v: 'bibexp', html: '📤 导出 BibTeX' }, { v: 'json', html: `${ic('copy')}复制全部数据 (JSON)` }];
+      const items = [{ v: 'cmdk', html: `${ic('search')}搜索<span class="kbd" style="margin-left:auto">${isMac ? '⌘K' : 'Ctrl K'}</span>` }, { v: 'hist', html: '↩︎ 最近改动（撤销删除和批量改动）' }, { v: 'report', html: '📄 生成进展报告' }, { v: 'bibimp', html: '📥 添加文献 / 导入 BibTeX（文献库）' }, { v: 'boardimp', html: '📥 从 claude.ai 项目台导入' }, { v: 'folders', html: '📁 数据与 PDF 文件夹…' }, { v: 'bibexp', html: '📤 导出 BibTeX' }, { v: 'json', html: `${ic('copy')}复制全部数据 (JSON)` }];
       if (route.v === 'project' && findItem('projects', route.id)) items.push({ v: 'del', html: `${ic('trash')}删除这个项目`, danger: true });
-      openMenu(a, { items: () => items, onPick: v => { if (v === 'json') exportJSON(); else if (v === 'cmdk') openCmdk(); else if (v === 'report') openReport(route.v === 'project' ? route.id : ''); else if (v === 'bibimp') location.href = '/library#add'; else if (v === 'boardimp') openBoardImport(); else if (v === 'folders') location.href = '/library#settings'; else if (v === 'bibexp') openBibExport(); else { const p = findItem('projects', route.id); setTimeout(() => confirmDelete(a, 'projects', p.id, p.name || '无标题')); } } });
+      openMenu(a, { items: () => items, onPick: v => { if (v === 'hist') { if (window.LitUndo) LitUndo.open(); } else if (v === 'json') exportJSON(); else if (v === 'cmdk') openCmdk(); else if (v === 'report') openReport(route.v === 'project' ? route.id : ''); else if (v === 'bibimp') location.href = '/library#add'; else if (v === 'boardimp') openBoardImport(); else if (v === 'folders') location.href = '/library#settings'; else if (v === 'bibexp') openBibExport(); else { const p = findItem('projects', route.id); setTimeout(() => confirmDelete(a, 'projects', p.id, p.name || '无标题')); } } });
       return;
     }
     if (act === 'icon') {
@@ -2435,6 +2495,9 @@ const STALE_DAYS = 14, CLAIM_STALE_DAYS = 30;
 const lab = (list, v) => (opt(list, v) || [0, v || '—'])[1];
 let UI = { sort: {}, group: {}, hide: {}, side: { db: false, proj: false, done: true }, homeMode: 'date' };
 try { const u = JSON.parse(localStorage.getItem('rc2.ui') || '{}'); UI = Object.assign(UI, u); UI.side = Object.assign({ db: false, proj: false, done: true }, u.side || {}); UI.sort = UI.sort || {}; UI.group = UI.group || {}; UI.hide = UI.hide || {}; } catch (e) {}
+Object.keys(UI.group || {}).forEach(k => { if (UI.group[k] === 'read') delete UI.group[k]; });   // the reading-status column was removed
+// column renamed 条目核对 → INSPIRE 核对: carry saved sort/hidden choices over
+try { const R = x => x === '条目核对' ? 'INSPIRE 核对' : x; Object.values(UI.sort || {}).forEach(v => { if (v && v.by) v.by = R(v.by); }); Object.keys(UI.hide || {}).forEach(k => { if (Array.isArray(UI.hide[k])) UI.hide[k] = UI.hide[k].map(R); }); } catch (e) {}
 const saveUI = () => { try { localStorage.setItem('rc2.ui', JSON.stringify(UI)); } catch (e) {} };
 const TGC = new Set();
 const COLDEFS = {};
@@ -2506,7 +2569,7 @@ function homeTodos(active) {
 }
 
 /* ---- table sorting, grouping, column visibility ---- */
-const GROUP_OPTS = { projects: [['', '不分组'], ['stage', '阶段']], claims: [['', '不分组'], ['project', '项目'], ['level', '验证等级']], references: [['', '不分组'], ['project', '项目'], ['bib', '条目核对'], ['read', '阅读']], submissions: [['', '不分组'], ['project', '项目'], ['stage', '状态']], conventions: [['', '不分组'], ['project', '项目'], ['convstatus', '状态']] };
+const GROUP_OPTS = { projects: [['', '不分组'], ['stage', '阶段']], claims: [['', '不分组'], ['project', '项目'], ['level', '验证等级']], references: [['', '不分组'], ['project', '项目'], ['bib', 'INSPIRE 核对']], submissions: [['', '不分组'], ['project', '项目'], ['stage', '状态']], conventions: [['', '不分组'], ['project', '项目'], ['convstatus', '状态']] };
 function svFor(col, c) {
   if (c.sv) return c.sv;
   const pos = (list, v) => { const k = list.findIndex(o => o[0] === v); return k < 0 ? 99 : k; };
@@ -2514,8 +2577,7 @@ function svFor(col, c) {
   switch (c.h) {
     case '阶段': return it => pos(STAGES, it.stage);
     case '验证等级': return it => pos(LEVELS, it.level);
-    case '条目核对': return it => pos(BIB, it.bib || 'unchecked');
-    case '阅读': return it => pos(READ, it.read || '');
+    case 'INSPIRE 核对': return it => pos(BIB, it.bib || 'unchecked');
     case '状态': return col === 'subs' ? (it => pos(SUB_STAGES, it.stage)) : col === 'conventions' ? (it => pos(CONV_STATUS, it.convstatus || 'open')) : null;
     case '项目': { const po = porder(); return it => po(col === 'refs' ? (it.projects || [])[0] : it.project); }
     case '下一步': return p => { const n = p.next || []; return n.length ? n.filter(x => x.done).length / n.length : ''; };
@@ -2611,7 +2673,7 @@ function autoChecks(pid) {
   const V = S.conventions.filter(c => c.project === pid), Vb = V.filter(c => ['mismatch', 'open', 'stale-doc'].includes(c.convstatus || 'open'));
   return [
     { ok: !Ru.length && !Rk.length, na: !R.length, l: '引用', r: 'references', d: !R.length ? '还没有登记文献' : (Ru.length || Rk.length) ? [Ru.length ? `${Ru.length} 条未在 INSPIRE 核对${Rm.length ? `（${Rm.length} 条有出入）` : ''}` : '', Rk.length ? `${Rk.length} 条缺 citekey` : ''].filter(Boolean).join('，') : `${R.length} 条都已核对` },
-    { ok: !En.length, na: !E.length, l: '方程', r: 'equations', d: !E.length ? '没有方程覆盖数据' : En.length ? `${eqN(En)} / ${eqN(E)} 个编号方程需复核或未检查` : `${eqN(E)} 个编号方程都已覆盖` },
+    { ok: !En.length, na: !E.length, l: '方程', r: 'equations', d: !E.length ? '没有稿件方程核对数据' : En.length ? `${eqN(En)} / ${eqN(E)} 个编号方程需复核或未检查` : `${eqN(E)} 个编号方程都已覆盖` },
     { ok: !Cf.length && !Cv.length, na: !C.length, l: '结论', r: 'claims', d: !C.length ? '还没有登记结论' : [Cf.length ? `${Cf.length} 条有误` : '', Cv.length ? `${Cv.length} 条“已独立验证”的结论依赖需复核的方程` : '', Cc.length ? `${Cc.length} 条仍是猜想` : ''].filter(Boolean).join('，') || '没有有误的结论' },
     { ok: !Vb.length, na: !V.length, l: '约定', r: 'conventions', d: !V.length ? '还没有登记约定' : Vb.length ? `${Vb.length} 条待确认或版本间不一致` : `${V.length} 条一致或已在稿件中说明` }
   ];
@@ -2737,7 +2799,7 @@ function buildReport(pid, fmt, days) {
       const flag = C.filter(c => c.level === 'failed' || c.level === 'conjecture' || (days && inWin(c.updatedAt)));
       if (flag.length) out.push(list(flag.map(c => `［${lab(LEVELS, c.level)}］${T(c.text)}`)));
     }
-    if (E.length) out.push(T(`方程覆盖：共 ${eqN(E)} 个编号方程，` + EQ_STATUS.map(s => [s[1], eqN(E.filter(e => eqSt(e) === s[0]))]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join('，') + '。'));
+    if (E.length) out.push(T(`稿件方程核对：共 ${eqN(E)} 个编号方程，` + EQ_STATUS.map(s => [s[1], eqN(E.filter(e => eqSt(e) === s[0]))]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join('，') + '。'));
     if (V.length) { const bad = V.filter(c => ['mismatch', 'open', 'stale-doc'].includes(c.convstatus || 'open')); out.push(T(`约定：${V.length} 条` + (bad.length ? `，其中 ${bad.length} 条待确认或不一致（${bad.map(c => c.topic).join('、')}）` : '，都已一致或在稿件中说明') + '。')); }
     if (R.length) { const u = R.filter(r => (r.bib || 'unchecked') !== 'checked').length; out.push(T(`文献：${R.length} 条，${u ? u + ' 条尚未在 INSPIRE 核对' : '都已核对'}。`)); }
     Sb.forEach(s => {
@@ -2797,7 +2859,7 @@ function closeCmdk() { CK = null; $('#cmdk').hidden = true; setTimeout(() => { i
 function goRoute(r) { if (location.hash !== '#' + r) location.hash = r; }
 function openAny(col, id) { if (col === 'projects') { pushRecent(col, id); location.hash = 'p-' + id; } else openPeek(col, id); }
 const CMDS = () => [
-  ['🏠', '转到 总览', () => goRoute('home')], ['🗂️', '转到 项目', () => goRoute('projects')], ['🧪', '转到 结论验证账本', () => goRoute('claims')], ['📐', '转到 方程覆盖', () => goRoute('equations')], ['📏', '转到 约定表', () => goRoute('conventions')], ['📚', '转到 文献与引用核对', () => goRoute('references')], ['📮', '转到 投稿与审稿', () => goRoute('submissions')],
+  ['🏠', '转到 总览', () => goRoute('home')], ['🗂️', '转到 项目', () => goRoute('projects')], ['🧪', '转到 结论验证账本', () => goRoute('claims')], ['📐', '转到 稿件方程核对', () => goRoute('equations')], ['📏', '转到 项目约定', () => goRoute('conventions')], ['📚', '转到 项目文献', () => goRoute('references')], ['📮', '转到 投稿与审稿', () => goRoute('submissions')],
   ['➕', '新建项目', () => newItem('projects')], ['➕', '新建结论', () => newItem('claims')], ['➕', '新建文献', () => newItem('refs')], ['➕', '新建投稿', () => newItem('subs')], ['➕', '新建约定', () => newItem('conventions')],
   ['📥', '导入 BibTeX', () => openBibImport()], ['📤', '导出 BibTeX', () => openBibExport()], ['📄', '生成进展报告', () => openReport(route.v === 'project' ? route.id : '')], ['📋', '复制全部数据 (JSON)', () => exportJSON()]
 ].map(([i, t, run]) => ({ i, t, s: '命令', run }));
@@ -2886,7 +2948,7 @@ function projContext(p) {
   if ((p.next || []).length) L.push('## 下一步\n' + p.next.map(n => `- [${n.done ? 'x' : ' '}] ${n.t}${n.due ? '（截止 ' + n.due + '）' : ''}${n.pri ? '［优先级' + lab(PRI, n.pri) + '］' : ''}`).join('\n'));
   if ((p.milestones || []).length) L.push('## 里程碑\n' + p.milestones.map(m => `- [${m.done ? 'x' : ' '}] ${m.date || '未定日期'} ${m.t}`).join('\n'));
   if (C.length) L.push('## 结论（等级｜结论｜适用范围｜依据｜工具｜依赖）\n' + C.map(c => `- ［${lab(LEVELS, c.level)}］${c.text}｜范围：${c.scope || '—'}｜依据：${c.evidence || '—'}｜工具：${c.tool || '—'}` + (linkedEqs(c).length ? `｜依赖方程：${linkedEqs(c).map(e => eqNums(e) + '（' + eqStLabel(e) + '）').join('、')}` : '') + (linkedRefs(c).length ? `｜依赖文献：${linkedRefs(c).map(r => r.key || r.title).join('、')}` : '')).join('\n'));
-  if (E.length) { const nd = E.filter(e => NEED.includes(eqSt(e))); L.push(`## 方程覆盖\n共 ${eqN(E)} 个编号方程：` + EQ_STATUS.map(s => [s[1], eqN(E.filter(e => eqSt(e) === s[0]))]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join('，') + (nd.length ? '\n需复核或未检查：' + nd.slice(0, 60).map(e => eqNums(e) + '［' + eqStLabel(e) + '］').join('、') : '')); }
+  if (E.length) { const nd = E.filter(e => NEED.includes(eqSt(e))); L.push(`## 稿件方程核对\n共 ${eqN(E)} 个编号方程：` + EQ_STATUS.map(s => [s[1], eqN(E.filter(e => eqSt(e) === s[0]))]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join('，') + (nd.length ? '\n需复核或未检查：' + nd.slice(0, 60).map(e => eqNums(e) + '［' + eqStLabel(e) + '］').join('、') : '')); }
   if (V.length) L.push('## 约定\n' + V.map(c => `- ${c.topic}：${c.statement || ''}［${lab(CONV_STATUS, c.convstatus || 'open')}］`).join('\n'));
   if (R.length) L.push('## 文献\n' + R.slice(0, 80).map(r => `- ${r.title || '无标题'}${r.arxiv ? '（arXiv:' + r.arxiv + '）' : ''}［${lab(BIB, r.bib || 'unchecked')}］${r.relevance ? '：' + r.relevance : ''}`).join('\n'));
   if (Sb.length) L.push('## 投稿\n' + Sb.map(s => `- ${s.title || '无标题'}（${s.venue || '期刊未定'}，${lab(SUB_STAGES, s.stage)}）；投稿前检查 ${(s.checklist || []).filter(c => c.done).length}/${(s.checklist || []).length}` + (s.referee || []).map(r => `\n  - 审稿意见［${lab(RSTAT, r.status || 'open')}］${r.t}${r.resp ? ' → 回复：' + r.resp : ''}`).join('')).join('\n'));
@@ -3282,10 +3344,167 @@ window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(re
 function parseRoute() {
   const h = decodeURIComponent((location.hash || '').slice(1));
   if (h.startsWith('p-')) return { v: 'project', id: h.slice(2) };
-  if (['projects', 'claims', 'references', 'submissions', 'equations', 'conventions'].includes(h)) return { v: h };
+  if (['projects', 'claims', 'references', 'submissions', 'equations', 'conventions', 'graph'].includes(h)) return { v: h };
   return { v: 'home' };
 }
 window.addEventListener('hashchange', () => { route = parseRoute(); closePop(); if (peek && route.v === 'project') peek = null; $('#scroller').scrollTop = 0; render(true); });
+
+/* ---------------- relation graph ---------------- */
+/* Nodes: projects, the papers filed under them, paper tags and manuscripts (稿件引用核查). Two projects are linked when they
+   share papers (thicker with more) or when linked by hand (相关项目, stored on both). Positions of nodes dragged in the
+   overall graph are kept in meta/graph-layout, so every Mac that opens the library sees the same layout. */
+const KGS = {}; window.__KGS = KGS;
+let KGQ = '', KGFOCUS = '', KGFULL = '';   // KGFULL: key of the graph filling the window
+const kgFullBtn = key => `<button class="kg-fsb" data-kgact="full" data-kgkey="${esc(key)}" title="${KGFULL === key ? '退出全屏（Esc）' : '全屏显示（F）'}">${KGFULL === key ? '⤡ 退出全屏' : '⤢ 全屏'}</button>`;
+function kgFull(key) {
+  KGFULL = KGFULL === key ? '' : key;
+  $$('[data-kgwrap]').forEach(w => w.classList.toggle('kg-full', w.dataset.kgwrap === KGFULL));
+  $$('[data-kgact=full]').forEach(b => { b.outerHTML = kgFullBtn(b.dataset.kgkey); });
+  document.body.classList.toggle('kg-lock', !!KGFULL);
+  const g = KGS[key]; if (g) requestAnimationFrame(() => requestAnimationFrame(() => { g.resize(); g.fit(); }));
+}
+function kgOpts() { return (UI.kg = Object.assign({ papers: true, tags: false, mans: true, fin: true, tag: '' }, UI.kg || {})); }
+const kgAll = () => window.__LOCAL_ALL || {};
+const kgTags = p => String((p && p.tags) || '').split(/[,，;；]/).map(t => t.trim()).filter(Boolean);
+function kgPins() { const m = (kgAll().meta || {})['graph-layout']; return (m && m.pins) || {}; }
+let kgPinT = 0, kgPinBuf = null;
+function kgSavePins(pins) {
+  kgPinBuf = pins; clearTimeout(kgPinT);
+  kgPinT = setTimeout(() => {
+    const body = { pins: kgPinBuf, updatedAt: today() }, all = kgAll(); kgPinBuf = null;
+    all.meta = all.meta || {}; all.meta['graph-layout'] = body;
+    fetch('/api/doc/meta/graph-layout', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Litlib': '1' }, body: JSON.stringify(body) })
+      .then(r => { if (!r.ok) toast('关系图的布局没有保存。'); }, () => toast('关系图的布局没有保存。'));
+  }, 500);
+}
+function kgPin(id, xy) { const pins = Object.assign({}, kgPinBuf || kgPins()); if (xy) pins[id] = xy; else delete pins[id]; kgSavePins(pins); }
+function kgModel(scope) {
+  const o = kgOpts(), all = kgAll(), papers = all.papers || {}, mans = all.manuscripts || {}, local = scope !== 'all';
+  const cs = getComputedStyle(document.documentElement), col = c => cs.getPropertyValue('--c-' + c).trim() || '#999';
+  const P = S.projects.filter(p => !local ? (o.fin || !isFin(p)) : true), ids = new Set(P.map(p => p.id));
+  const memb = {}, shared = {};
+  for (const [rid, r] of Object.entries(papers)) {
+    const ps = (r.projects || []).filter(x => ids.has(x));
+    ps.forEach(x => (memb[x] = memb[x] || []).push(rid));
+    for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) { const k = [ps[i], ps[j]].sort().join('|'); shared[k] = (shared[k] || 0) + 1; }
+  }
+  const rel = {};
+  P.forEach(p => (p.related || []).forEach(q => { if (ids.has(q) && q !== p.id) rel[[p.id, q].sort().join('|')] = 1; }));
+  let show = P;
+  if (local) {
+    const nb = new Set([scope]);
+    Object.keys(shared).concat(Object.keys(rel)).forEach(k => { const [a, b] = k.split('|'); if (a === scope) nb.add(b); if (b === scope) nb.add(a); });
+    show = P.filter(p => nb.has(p.id));
+  }
+  const shown = new Set(show.map(p => p.id)), nodes = [], links = [], have = new Set();
+  const add = n => { if (!have.has(n.id)) { have.add(n.id); nodes.push(n); } };
+  const pins = local ? {} : kgPins();
+  const pinned = id => pins[id] || null;
+  show.forEach(p => { const n = (memb[p.id] || []).length;
+    add({ id: 'p:' + p.id, kind: 'project', label: pName(p), title: `${p.name || pName(p)}\n${lab(STAGES, p.stage) || ''} · ${n} 篇文献`, color: col(pColor(p)), r: 8 + Math.min(10, Math.sqrt(n) * 1.5), pinned: pinned('p:' + p.id), ref: ['projects', p.id] }); });
+  Object.keys(rel).forEach(k => { const [a, b] = k.split('|'); if (shown.has(a) && shown.has(b)) links.push({ s: 'p:' + a, t: 'p:' + b, kind: 'rel' }); });
+  const withPapers = local || o.papers, tagOk = r => !o.tag || local || kgTags(r).some(t => t === o.tag || t.startsWith(o.tag + '/'));
+  const keyId = {}; for (const [rid, r] of Object.entries(papers)) if (r.key) keyId[r.key] = rid;
+  if (withPapers) {
+    for (const [rid, r] of Object.entries(papers)) {
+      const ps = (r.projects || []).filter(x => shown.has(x));
+      if (!ps.length || (local && !ps.includes(scope)) || !tagOk(r)) continue;
+      const au = String(r.authors || '').split(', ');
+      add({ id: 'r:' + rid, kind: 'paper', label: r.key || String(r.title || rid).slice(0, 40), title: `${r.title || r.key || rid}\n${au.slice(0, 3).join(', ')}${au.length > 3 ? ' 等' : ''}${r.year ? ' · ' + r.year : ''}${ps.length > 1 ? `\n${ps.length} 个项目共用` : ''}`,
+        r: 3.2 + Math.min(3, ps.length - 1) * 1.2, pinned: pinned('r:' + rid), ref: ['refs', rid] });
+      ps.forEach(x => links.push({ s: 'p:' + x, t: 'r:' + rid, kind: 'pr' }));
+      if (!local && o.tags) kgTags(r).forEach(t => { add({ id: 't:' + t, kind: 'tag', label: t, title: `标签 ${t}\n点击只看这个标签的文献`, r: 5, pinned: pinned('t:' + t), ref: ['tag', t] }); links.push({ s: 'r:' + rid, t: 't:' + t, kind: 'rt' }); });
+    }
+  } else Object.entries(shared).forEach(([k, w]) => { const [a, b] = k.split('|'); if (shown.has(a) && shown.has(b) && !rel[k]) links.push({ s: 'p:' + a, t: 'p:' + b, kind: 'pp', w }); });
+  if (o.mans || local) for (const [mid, m] of Object.entries(mans)) {
+    const cited = (m.cites || []).map(c => keyId[c.key]).filter(Boolean);
+    const viaProj = {}; cited.forEach(rid => ((papers[rid] || {}).projects || []).forEach(x => { if (shown.has(x)) viaProj[x] = (viaProj[x] || 0) + 1; }));
+    if (local && m.project !== scope && !viaProj[scope]) continue;
+    add({ id: 'm:' + mid, kind: 'man', label: m.name || '稿件', title: `稿件 ${m.name || ''}\n引用 ${(m.cites || []).length} 个键，库里有 ${cited.length} 篇`, r: 6, pinned: pinned('m:' + mid), ref: ['man', mid] });
+    if (withPapers) cited.forEach(rid => { if (have.has('r:' + rid)) links.push({ s: 'm:' + mid, t: 'r:' + rid, kind: 'mr' }); });
+    if (m.project && shown.has(m.project)) links.push({ s: 'm:' + mid, t: 'p:' + m.project, kind: 'mp' });
+    else if (!withPapers) Object.entries(viaProj).sort((a, b) => b[1] - a[1]).slice(0, 3).forEach(([x]) => links.push({ s: 'm:' + mid, t: 'p:' + x, kind: 'mpi' }));
+  }
+  return { nodes, links };
+}
+function kgOpen(n) {
+  const [c, id] = n.ref || [];
+  if (c === 'projects') { if (route.v !== 'project' || route.id !== id) location.hash = '#p-' + encodeURIComponent(id); }
+  else if (c === 'refs') openPeek('refs', id);
+  else if (c === 'tag') { kgOpts().tag = kgOpts().tag === id ? '' : id; saveUI(); if (route.v === 'graph') render(true); else location.hash = '#graph'; }
+  else if (c === 'man') location.href = '/library#manuscripts';
+}
+function mountGraphs() {
+  if (KGFULL && !document.querySelector(`[data-kgwrap="${CSS.escape(KGFULL)}"]`)) { KGFULL = ''; document.body.classList.remove('kg-lock'); }
+  if (!window.KGraph) return;
+  $$('[data-kg]').forEach(host => {
+    const key = host.dataset.kg;
+    let g = KGS[key];
+    if (!g) g = KGS[key] = new KGraph(host, { onOpen: kgOpen, onPin: key === 'all' ? kgPin : null });
+    else g.attach(host);
+    const model = kgModel(key === 'all' ? 'all' : key.slice(2)), sig = JSON.stringify(model);
+    if (sig !== g.sig) { g.sig = sig; g.setData(model); }
+    if (key === 'all') {
+      const n = model.nodes, c = k => n.filter(x => x.kind === k).length, el = $('#kg-n');
+      if (el) el.textContent = `${c('project')} 个项目${c('paper') ? ` · ${c('paper')} 篇文献` : ''}${c('tag') ? ` · ${c('tag')} 个标签` : ''}${c('man') ? ` · ${c('man')} 份稿件` : ''}`;
+      if (KGQ) g.setQuery(KGQ);
+      if (KGFOCUS) { const f = 'p:' + KGFOCUS; KGFOCUS = ''; setTimeout(() => g.center(f, 1.2), 900); }
+    }
+  });
+}
+function viewGraph() {
+  const o = kgOpts(), tags = {};
+  Object.values(kgAll().papers || {}).forEach(p => kgTags(p).forEach(t => { const top = t.split('/')[0]; tags[t] = (tags[t] || 0) + 1; if (top !== t) tags[top] = tags[top] || 0; }));
+  const tagList = Object.keys(tags).sort((a, b) => a.localeCompare(b, 'zh'));
+  const ck = (k, label, dis) => `<label${dis ? ' style="opacity:.45"' : ''}><input type="checkbox" data-kgopt="${k}"${o[k] ? ' checked' : ''}${dis ? ' disabled' : ''}>${label}</label>`;
+  return `<div class="page kg-page">${pageHead('🕸', '关系图', '项目、文献、标签和稿件之间的联系。点节点打开，拖动可以固定位置，右键取消固定；滚轮或触控板缩放，拖空白处平移。')}
+    <div class="kg-wrap${KGFULL === 'all' ? ' kg-full' : ''}" data-kgwrap="all">
+    <div class="kg-bar">
+      <input type="search" id="kg-q" placeholder="搜索节点，回车定位" value="${esc(KGQ)}" aria-label="搜索节点">
+      ${ck('papers', '文献')}${ck('tags', '标签', !o.papers)}${ck('mans', '稿件')}${ck('fin', '已完成 / 搁置的项目')}
+      <select data-kgopt="tag" aria-label="按标签筛选文献"${o.papers ? '' : ' disabled'}><option value="">全部标签</option>${tagList.map(t => `<option value="${esc(t)}"${o.tag === t ? ' selected' : ''}>${esc(t)}${tags[t] ? `（${tags[t]}）` : ''}</option>`).join('')}</select>
+      <button data-kgact="fit">适应窗口</button><button data-kgact="relayout" title="取消所有固定位置，重新排布">重新布局</button>
+      ${kgFullBtn('all')}
+      <span class="kg-n" id="kg-n"></span>
+    </div>
+    <div class="kg-host kg-big" data-kg="all"></div>
+    <div class="kg-legend"><i class="p"></i>项目（颜色同侧栏）<i></i>文献<i class="t"></i>标签<i class="m"></i>稿件<b></b>手动关联<b class="w"></b>共用文献（隐藏文献时，越粗共用越多）<b class="d"></b>稿件引用到的项目（推断）</div>
+    </div>
+  </div>`;
+}
+function kgRelHtml(p) {
+  const rel = (p.related || []).map(q => findItem('projects', q)).filter(Boolean);
+  const opts = S.projects.filter(x => x.id !== p.id && !(p.related || []).includes(x.id)).sort(byOrder);
+  return `<div class="kg-rel">${rel.map(x => `<span class="lchip"><a href="#p-${esc(x.id)}">${esc(pName(x))}</a><button class="kg-x" data-kgrel-del="${esc(x.id)}" title="取消关联" aria-label="取消与 ${esc(pName(x))} 的关联">×</button></span>`).join('')}${opts.length ? `<select data-kgrel-add aria-label="关联一个项目"><option value="">＋ 关联项目…</option>${opts.map(x => `<option value="${esc(x.id)}">${esc(pName(x))}</option>`).join('')}</select>` : ''}</div>`;
+}
+function kgRelate(a, b, on) {   // kept on both projects, so each page lists the other
+  for (const [x, y] of [[a, b], [b, a]]) { const p = findItem('projects', x); if (!p) continue;
+    const r = (p.related || []).filter(z => z !== y); if (on) r.push(y); patch('projects', x, { related: r }, true); }
+}
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.matches('[data-kgopt]')) { const o = kgOpts(); o[t.dataset.kgopt] = t.type === 'checkbox' ? t.checked : t.value; saveUI(); render(true); }
+  else if (t.matches('[data-kgrel-add]') && t.value && route.v === 'project') kgRelate(route.id, t.value, true);
+}, true);
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-kgrel-del]'); if (d && route.v === 'project') { e.preventDefault(); kgRelate(route.id, d.dataset.kgrelDel, false); return; }
+  const f = e.target.closest('[data-kgfocus]'); if (f) { KGFOCUS = f.dataset.kgfocus; return; }
+  const b = e.target.closest('[data-kgact]'); if (!b) return;
+  if (b.dataset.kgact === 'full') { kgFull(b.dataset.kgkey); return; }
+  const g = KGS.all; if (!g) return;
+  if (b.dataset.kgact === 'fit') g.fit();
+  else if (b.dataset.kgact === 'relayout') { g.unpinAll(); kgSavePins({}); g.fitted = false; g.ticks = 0; }
+});
+document.addEventListener('input', e => { if (e.target.id === 'kg-q') { KGQ = e.target.value; if (KGS.all) KGS.all.setQuery(KGQ); } });
+document.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  const typing = e.target.matches && e.target.matches('input, textarea, select, [contenteditable]');
+  if (e.key === 'Escape' && KGFULL && !(e.target.id === 'kg-q' && e.target.value)) { e.preventDefault(); kgFull(KGFULL); return; }
+  if ((e.key === 'f' || e.key === 'F') && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && (route.v === 'graph' || KGFULL)) { e.preventDefault(); kgFull(KGFULL || 'all'); return; }
+  if (e.target.id !== 'kg-q' || e.key !== 'Enter') return;
+  const g = KGS.all; if (!g) return; const m = g.setQuery(e.target.value);
+  if (m.length) { g.center(m[0], 1.6); } else toast('没有找到匹配的节点。');
+});
 
 /* ---------------- boot ---------------- */
 $('#menu-btn').innerHTML = ic('menu');
